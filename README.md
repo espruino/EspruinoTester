@@ -18,3 +18,9 @@ For the tests you need:
 
 * An Espruino Bluetooth device named `TEST` that can be connected to
 
+
+
+
+objcopy --input-target=ihex --output-target=binary
+s132_nrf52_3.1.0_softdevice.hex s132_nrf52_3.1.0_softdevice.bin
+
