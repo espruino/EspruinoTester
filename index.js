@@ -30,20 +30,6 @@ promise.then(_=>{
   process.exit(0);
 });*/
 
-/*function httpGet(url) {
-  return new Promise(resolve => {
-    console.log("Downloading "+url+"...");
-    require("https").get(url, (res) => {
-      let data = '';
-      res.on('data', d => { data += d; });
-      res.on('end', () => {
-        console.log("Download complete.");
-        resolve(data);
-      });
-    });
-  });
-}*/
-
 function getBinaryList() {
   const url = BINARY_URL+GIT_HASH+"/";
   return fetch(url).then(response => response.text()).then(res => {
@@ -55,8 +41,32 @@ function getBinaryList() {
   });
 }
 
+function exec(cmd, workingDir) {
+  console.log("Launching:\n    "+cmd);
+  var args = cmd.split(" ");
+  cmd = args.shift();
+  return new Promise((resolve,reject) => {
+    var ps = require("child_process").spawn(cmd,args, {
+      cwd : workingDir,
+    });
+    ps.stdout.on('data', data => {
+      console.log(`: ${data.toString().trim().split("\n").join("\n: ")}`)
+    });
+    ps.stderr.on('data', data => {
+      console.error(`! ${data.toString().trim().split("\n").join("\n! ")}`)
+    });
+    ps.on('exit', function (code, signal) {
+      console.log('child process exited with ' +
+              `code ${code} and signal ${signal}`);
+      if (code) return reject(code);
+      resolve();
+    });
+  });
+}
+
 getBinaryList().then(() => {
-  return testBoard("PIXLJS.json")
+//  return testBoard("PIXLJS.json")
+  return testBoard("ESPRUINOWIFI.json")
 }).then(() => {
   console.log("Done!");
 });
@@ -90,9 +100,11 @@ function testBoard(boardJSONfile) {
   fetch(boardJSON.binary.url)
   .then(response => response.arrayBuffer())
   .then(binaryContents => {
-    var binaryFileName = BINARY_DIR + boardJSON.binary.name;    
+    var binaryFileName = BINARY_DIR + boardJSON.binary.name;
     console.log("Written to "+binaryFileName);
     require("fs").writeFileSync(binaryFileName, Buffer.from(binaryContents));
+    binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
+    //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_pixljs.hex";
     return flashBoard(boardJSON, binaryFileName);
   });
   // programming
@@ -182,16 +194,7 @@ function flashNRF52(boardJSON, filename) {
  exit
 `);
   console.log("Running OpenOCD");
-  return new Promise((resolve,reject) => {
-    require("child_process").exec("sudo openocd -f tester.cfg", {
-      cwd : OPENOCD_DIR,
-    }, function(error, stdout, stderr) {
-      if (error) return reject(error);
-      console.log(`stdout: ${stdout}`);
-      console.error(`stderr: ${stderr}`);     
-      resolve();      
-    });
-  });
+  return exec("sudo openocd -f tester.cfg", OPENOCD_DIR);
 }
 
 function flashSTM32_DFU(boardJSON, filename) {
@@ -202,25 +205,20 @@ function flashSTM32_DFU(boardJSON, filename) {
   pinBoot0.writeSync(0);
   pinRst.writeSync(0);
   pinRst.writeSync(1);
+  console.log("Waiting for USB...");
   return new Promise((resolve,reject) => {
     setTimeout(function() {
       console.log("Flashing...");
-      require("child_process").exec(`sudo dfu-util -a 0 -s 0x08000000 -D ${filename}`, {
-        cwd : OPENOCD_DIR,
-      }, function(error, stdout, stderr) {
+      return exec(`sudo dfu-util -a 0 -s 0x08000000 -D ${filename}`, OPENOCD_DIR).
+       finally(() => {
         console.log("Exit DFU mode");
         pinBoot0.writeSync(1);
         pinRst.writeSync(0);
         pinRst.writeSync(1);
         pinBoot0.unexport();
         pinRst.unexport();
-
-        if (error) return reject(error);
-        console.log(`stdout: ${stdout}`);
-        console.error(`stderr: ${stderr}`);     
-        setTimeout(resolve, 1000);      
       });
-    }, 1000);
+    }, 2000);
   });
 
   return new PrimiPromise.resolve();
