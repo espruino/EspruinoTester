@@ -1,6 +1,8 @@
 {
   "board":"PIXLJS",
   "firmware":"espruino_%v_pixljs.zip",
+  "firmware_offset": 0x1f000, // from https://github.com/espruino/Espruino/blob/master/targetlibs/nrf5x_12/nrf5x_linkers/linker_nrf52_ble_espruino_bootloader.ld
+  "softdevice":"s132_nrf52_3.1.0_softdevice.hex",
   "pins" : {
     "pi_swdio":27,
     "pi_swclk":17,

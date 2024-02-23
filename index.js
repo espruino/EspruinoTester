@@ -64,9 +64,26 @@ function exec(cmd, workingDir) {
   });
 }
 
+function extractNordicDFU(binary) {
+  var zip;
+  return require("jszip").loadAsync(binary.contents)
+  .then(_zip => {
+    zip = _zip;
+    var files = Object.values(zip.files);
+    console.log("ZIP contains files:", files.map(f=>f.name));
+    var binFile = files.find(f => f.name.endsWith(".bin"));
+    if (!binFile) throw new Exception("No binary file found");
+    return binFile.async("nodebuffer");
+  }).then(binContents => {
+    console.log("Extracted... ");
+    binary.contents = binContents;
+    binary.name = binary.name.slice(0,-4)+".bin";
+  });
+}
+
 getBinaryList().then(() => {
-//  return testBoard("PIXLJS.json")
-  return testBoard("ESPRUINOWIFI.json")
+  return testBoard("PIXLJS.json")
+//  return testBoard("ESPRUINOWIFI.json")
 }).then(() => {
   console.log("Done!");
 });
@@ -100,12 +117,18 @@ function testBoard(boardJSONfile) {
   fetch(boardJSON.binary.url)
   .then(response => response.arrayBuffer())
   .then(binaryContents => {
+    boardJSON.binary.contents = binaryContents;
+    if (boardJSON.binary.name.endsWith(".zip")) {
+      return extractNordicDFU(boardJSON.binary);
+    }
+  })
+  .then(() => {
     var binaryFileName = BINARY_DIR + boardJSON.binary.name;
     console.log("Written to "+binaryFileName);
-    require("fs").writeFileSync(binaryFileName, Buffer.from(binaryContents));
-    binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
+    require("fs").writeFileSync(binaryFileName, Buffer.from(boardJSON.binary.contents));
+    //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_pixljs.hex";
-    return flashBoard(boardJSON, binaryFileName);
+    //return flashBoard(boardJSON, binaryFileName);
   });
   // programming
   /*return Promise.resolve().
@@ -218,8 +241,6 @@ function flashSTM32_DFU(boardJSON, filename) {
         pinBoot0.unexport();
         pinRst.unexport();
       });
-    }, 2000);
+    }, 4000);
   });
-
-  return new PrimiPromise.resolve();
 }

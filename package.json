@@ -16,6 +16,7 @@
   "license": "MIT",
   "dependencies": {
     "espruino": "^0.1.36",
+    "jszip": "^3.10.1",
     "onoff": "^6.0.3"
   }
 }
