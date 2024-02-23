@@ -16,6 +16,6 @@
   "license": "MIT",
   "dependencies": {
     "espruino": "^0.1.36",
-    "onoff": "^6.0.1"
+    "onoff": "^6.0.3"
   }
 }

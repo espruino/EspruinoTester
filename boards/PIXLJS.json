@@ -1,6 +1,6 @@
 {
   "board":"PIXLJS",
-  "firmware":"espruino_%v_pixljs.hex",
+  "firmware":"espruino_%v_pixljs.zip",
   "pins" : {
     "pi_swdio":27,
     "pi_swclk":17,

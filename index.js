@@ -9,10 +9,15 @@ npm install
 const BOARD_DIR = __dirname+"/boards/";
 const TEST_DIR = __dirname+"/tests/";
 const OPENOCD_DIR = __dirname+"/openocd";
+const BINARY_DIR = __dirname+"/bin/";
+const BINARY_URL = "https://www.espruino.com/binaries/travis/";
+
+const GIT_HASH = "5ee8eb21559ef01c3d84750d4c8a0955762f2b1f";
 
 const Gpio = require('onoff').Gpio;
+var binaries = [];
 
-var promise = Promise.resolve();
+/*var promise = Promise.resolve();
 //require("fs").readdirSync(BOARD_DIR).
 //["PIXLJS.json"].
 ["ESPRUINOWIFI.json"].
@@ -23,6 +28,37 @@ var promise = Promise.resolve();
 promise.then(_=>{
   console.log("Finished!");
   process.exit(0);
+});*/
+
+/*function httpGet(url) {
+  return new Promise(resolve => {
+    console.log("Downloading "+url+"...");
+    require("https").get(url, (res) => {
+      let data = '';
+      res.on('data', d => { data += d; });
+      res.on('end', () => {
+        console.log("Download complete.");
+        resolve(data);
+      });
+    });
+  });
+}*/
+
+function getBinaryList() {
+  const url = BINARY_URL+GIT_HASH+"/";
+  return fetch(url).then(response => response.text()).then(res => {
+    binaries = res.match(/href="espruino[^"]*"/g).map(s=>{
+      var name = s.slice(6,-1);
+      return { name : name, url : url+name };
+    });
+    console.log("Found Binaries:", binaries);
+  });
+}
+
+getBinaryList().then(() => {
+  return testBoard("PIXLJS.json")
+}).then(() => {
+  console.log("Done!");
 });
 
 function testBoard(boardJSONfile) {
@@ -32,6 +68,7 @@ function testBoard(boardJSONfile) {
   boardJSONfile = BOARD_DIR+boardJSONfile;
   var boardJSON = JSON.parse(require("fs").readFileSync(boardJSONfile));
   console.log(boardJSON);
+  
   // load tests
   var tests = [];
   /*boardJSON.tests.forEach(testDir => {
@@ -43,11 +80,23 @@ function testBoard(boardJSONfile) {
     });
   });*/
   //console.log(tests);
+
+  
   // find firmware
-  //return flashBoard(boardJSON, "/home/pi/espruino_2v08_pixljs.hex");
-  return flashBoard(boardJSON, "/home/pi/espruino_2v08_wifi.bin");
+  var binaryRegex = new RegExp(boardJSON.firmware.replace("%v",".*"));
+  boardJSON.binary = binaries.find(bin => bin.name.match(binaryRegex));
+  if (!boardJSON.binary) throw new Error("Binary not found!");
+  // Download
+  fetch(boardJSON.binary.url)
+  .then(response => response.arrayBuffer())
+  .then(binaryContents => {
+    var binaryFileName = BINARY_DIR + boardJSON.binary.name;    
+    console.log("Written to "+binaryFileName);
+    require("fs").writeFileSync(binaryFileName, Buffer.from(binaryContents));
+    return flashBoard(boardJSON, binaryFileName);
+  });
   // programming
-  return Promise.resolve().
+  /*return Promise.resolve().
     then(() => new Promise(resolve => {
       var testList = tests.slice(0);
       runTest();
@@ -70,7 +119,7 @@ function testBoard(boardJSONfile) {
           runTest();
         });
       }
-    }));
+    }));*/
 }
 
 function flashBoard(boardJSON, filename) {
@@ -82,6 +131,7 @@ function flashBoard(boardJSON, filename) {
 }
 
 function flashNRF52(boardJSON, filename) {
+  console.log("Flashing NRF52...");
   require("fs").writeFileSync(OPENOCD_DIR+"/tester.cfg",`
  # pi interface
  interface bcm2835gpio
@@ -133,7 +183,7 @@ function flashNRF52(boardJSON, filename) {
 `);
   console.log("Running OpenOCD");
   return new Promise((resolve,reject) => {
-    require("child_process").exec("sudo ./openocd -f tester.cfg", {
+    require("child_process").exec("sudo openocd -f tester.cfg", {
       cwd : OPENOCD_DIR,
     }, function(error, stdout, stderr) {
       if (error) return reject(error);
@@ -145,6 +195,7 @@ function flashNRF52(boardJSON, filename) {
 }
 
 function flashSTM32_DFU(boardJSON, filename) {
+  console.log("Flashing STM32...");
   console.log("Entering DFU mode");
   var pinBoot0 = new Gpio(boardJSON.pins.pi_boot0, 'out'); // active high
   var pinRst = new Gpio(boardJSON.pins.pi_rst, 'out'); // active low
