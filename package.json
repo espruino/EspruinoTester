@@ -17,6 +17,7 @@
   "dependencies": {
     "espruino": "^0.1.36",
     "jszip": "^3.10.1",
-    "onoff": "^6.0.3"
+    "onoff": "^6.0.3",
+    "relaxed-json": "^1.0.3"
   }
 }
