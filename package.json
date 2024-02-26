@@ -15,6 +15,7 @@
   "author": "Gordon Williams <gw@pur3.co.uk>",
   "license": "MIT",
   "dependencies": {
+    "@abandonware/noble": "^1.9.2-24",
     "espruino": "^0.1.36",
     "jszip": "^3.10.1",
     "onoff": "^6.0.3",

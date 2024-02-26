@@ -17,19 +17,6 @@ const flash = require("./lib/flash.js");
 const RJSON = require("relaxed-json");
 var binaries = [];
 
-/*var promise = Promise.resolve();
-//require("fs").readdirSync(BOARD_DIR).
-//["PIXLJS.json"].
-["ESPRUINOWIFI.json"].
-  filter(f=>f.endsWith(".json")).
-  forEach(fn=>{
-    promise = promise.then(() => testBoard(fn));
-  });
-promise.then(_=>{
-  console.log("Finished!");
-  process.exit(0);
-});*/
-
 function getBinaryList() {
   const url = BINARY_URL+GIT_HASH+"/";
   return fetch(url).then(response => response.text()).then(res => {
@@ -37,7 +24,7 @@ function getBinaryList() {
       var name = s.slice(6,-1);
       return { name : name, url : url+name };
     });
-    console.log("Found Binaries:", binaries);
+    console.log("Found Binaries:", binaries.map(b => b.name));
   });
 }
 
@@ -58,50 +45,44 @@ function extractNordicDFU(binary) {
   });
 }
 
-getBinaryList().then(() => {
-  return testBoard("PIXLJS.json")
-//  return testBoard("ESPRUINOWIFI.json")
-}).then(() => {
-  console.log("Done!");
-});
-
 function testBoard(boardJSONfile) {
   console.log("=====================================================");
   console.log(" Testing "+boardJSONfile);
   console.log("=====================================================")
   boardJSONfile = BOARD_DIR+boardJSONfile;
   var boardJSON = RJSON.parse(require("fs").readFileSync(boardJSONfile).toString());
+  var commsDevice;
   console.log(boardJSON);
   
   // load tests
   var tests = [];
-  /*boardJSON.tests.forEach(testDir => {
+  boardJSON.tests.forEach(testDir => {
     testDir = TEST_DIR+testDir;
     require("fs").readdirSync(testDir).filter(f=>f.endsWith(".js")).forEach(testFile => {
       var path = testDir + "/" + testFile;
       tests.push({ name : testFile, path : path,
                    content : require("fs").readFileSync(path).toString() });
     });
-  });*/
-  //console.log(tests);
-
+  });
   
   // find firmware
   var binaryRegex = new RegExp(boardJSON.firmware.replace("%v",".*"));
   boardJSON.binary = binaries.find(bin => bin.name.match(binaryRegex));
   if (!boardJSON.binary) throw new Error("Binary not found!");
   // Download
-  fetch(boardJSON.binary.url)
+  return fetch(boardJSON.binary.url)
   .then(response => response.arrayBuffer())
   .then(binaryContents => {
-    boardJSON.binary.contents = binaryContents;
+    boardJSON.binary.contents = Buffer.from(binaryContents);
     if (boardJSON.binary.name.endsWith(".zip")) {
       return extractNordicDFU(boardJSON.binary);
     }
   })
   .then(() => {
+    // reformat binary
     var binaryFileName = BINARY_DIR + boardJSON.binary.name;
     if (boardJSON.softdevice) {
+      console.log("Prepending "+boardJSON.softdevice);
       // if softdevice, create a full binary including the SD and app
       var sd = require("fs").readFileSync(BINARY_DIR+boardJSON.softdevice);
       var full = Buffer.alloc((0|boardJSON.firmware_offset) + boardJSON.binary.contents.length);
@@ -111,38 +92,50 @@ function testBoard(boardJSONfile) {
       boardJSON.binary.contents = full;
       boardJSON.firmware_offset = 0;
     }
-    
+    if (boardJSON.patch_bootloader) {
+      console.log("Patching in bootloader "+boardJSON.patch_bootloader);
+      var boot = require("fs").readFileSync(BINARY_DIR+boardJSON.patch_bootloader);
+      boardJSON.binary.contents.set(boot, 0);
+      boardJSON.firmware_offset = 0;
+    }
+    // programming
     console.log("Written to "+binaryFileName);
     require("fs").writeFileSync(binaryFileName, Buffer.from(boardJSON.binary.contents));
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_pixljs.hex";
     return flashBoard(boardJSON, {filename:binaryFileName, offset:0|boardJSON.firmware_offset});
+  }).then(() => new Promise(resolve => {
+    var testList = tests.slice(0);
+    runTest();
+    function runTest() {
+      var test = testList.shift();
+      if (test===undefined) return resolve();
+      console.log("TESTING "+test.path);
+      var l = console.log;
+    //  console.log = function() {}
+      console.log(require("espruino"));
+      require("espruino").sendCode(boardJSON.port, test.content, function(data) {
+        console.log = l;
+        console.log("Got: " + data);
+        if (data && data.includes("PASS")) {
+          test.pass = true;
+          console.log("Passed!");
+        } else {
+          test.pass = false;
+        }
+        runTest();
+      });
+    }
+  })).finally(() => {
+    console.log(`RESULTS (${boardJSON.board}):`);
+    var testsPass = 0;
+    tests.forEach(test => {
+      console.log("  "+test.name + "\t" + (test.pass?"PASS":"FAIL"));
+      if (test.pass) testsPass++;
+    });
+    console.log(`PASSED ${testsPass}/${tests.length}`);
+    console.log("Finished board test.");
   });
-  // programming
-  /*return Promise.resolve().
-    then(() => new Promise(resolve => {
-      var testList = tests.slice(0);
-      runTest();
-      function runTest() {
-        var test = testList.shift();
-        if (test===undefined) return resolve();
-        console.log("TESTING "+test.path);
-        var l = console.log;
-      //  console.log = function() {}
-        console.log(require("espruino"));
-        require("espruino").sendCode(boardJSON.port, test.content, function(data) {
-          console.log = l;
-          console.log("Got: " + data);
-          if (data && data.includes("PASS")) {
-            test.pass = true;
-            console.log("Passed!");
-          } else {
-            test.pass = false;
-          }
-          runTest();
-        });
-      }
-    }));*/
 }
 
 // options = {filename, offset}
@@ -154,4 +147,26 @@ function flashBoard(boardJSON, options) {
  throw new Error("Unknown board flashing style");
 }
 
+// ==============================================================
+
+getBinaryList().then(() => {
+  return testBoard("PIXLJS.json")
+  //return testBoard("ESPRUINOWIFI.json")
+}).then(() => {
+  console.log("Done!");
+  process.exit(0);
+});
+
+/*var promise = Promise.resolve();
+//require("fs").readdirSync(BOARD_DIR).
+//["PIXLJS.json"].
+["ESPRUINOWIFI.json"].
+  filter(f=>f.endsWith(".json")).
+  forEach(fn=>{
+    promise = promise.then(() => testBoard(fn));
+  });
+promise.then(_=>{
+  console.log("Finished!");
+  process.exit(0);
+});*/
 

@@ -1,6 +1,7 @@
 {
   "board":"ESPRUINOWIFI",
   "firmware":"espruino_%v_wifi.bin",
+  "patch_bootloader":"bootloader_espruino_2v21.25_wifi.bin",
   "pins" : {
     "pi_rst":23,
     "pi_boot0":22,
