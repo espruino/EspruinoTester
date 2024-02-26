@@ -8,7 +8,6 @@ npm install
 
 const BOARD_DIR = __dirname+"/boards/";
 const TEST_DIR = __dirname+"/tests/";
-const OPENOCD_DIR = __dirname+"/openocd";
 const BINARY_DIR = __dirname+"/bin/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
 
@@ -102,11 +101,22 @@ function testBoard(boardJSONfile) {
   })
   .then(() => {
     var binaryFileName = BINARY_DIR + boardJSON.binary.name;
+    if (boardJSON.softdevice) {
+      // if softdevice, create a full binary including the SD and app
+      var sd = require("fs").readFileSync(BINARY_DIR+boardJSON.softdevice);
+      var full = Buffer.alloc((0|boardJSON.firmware_offset) + boardJSON.binary.contents.length);
+      full.fill(0xFF);
+      full.set(sd, 0);
+      full.set(boardJSON.binary.contents, 0|boardJSON.firmware_offset);      
+      boardJSON.binary.contents = full;
+      boardJSON.firmware_offset = 0;
+    }
+    
     console.log("Written to "+binaryFileName);
     require("fs").writeFileSync(binaryFileName, Buffer.from(boardJSON.binary.contents));
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_pixljs.hex";
-    //return flashBoard(boardJSON, binaryFileName);
+    return flashBoard(boardJSON, {filename:binaryFileName, offset:0|boardJSON.firmware_offset});
   });
   // programming
   /*return Promise.resolve().
@@ -135,11 +145,12 @@ function testBoard(boardJSONfile) {
     }));*/
 }
 
-function flashBoard(boardJSON, filename) {
+// options = {filename, offset}
+function flashBoard(boardJSON, options) {
  if (boardJSON.pins.pi_swdio)
-   return flash.NRF52(boardJSON, filename);
+   return flash.NRF52(boardJSON, options);
  if (boardJSON.pins.pi_boot0)
-   return flash.STM32_DFU(boardJSON, filename);
+   return flash.STM32_DFU(boardJSON, options);
  throw new Error("Unknown board flashing style");
 }
 
