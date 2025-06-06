@@ -11,5 +11,5 @@
   },
   "comms" : "ble",
   "port" : "c6:f1:eb:32:25:8a",
-  "tests" : ["generic","bluetooth","PIXLJS"]
+  "tests" : ["generic","PIXLJS","BLE","NFC"]
 }

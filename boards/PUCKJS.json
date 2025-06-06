@@ -1,0 +1,12 @@
+{
+  "board":"PIXLJS",
+  "firmware":"espruino_%v_puckjs.hex",
+  "pins" : {
+    "pi_swdio":27,
+    "pi_swclk":17,
+    "pi_io":18,
+    "device_io":"D0"
+  },
+  "port" : "c6:f1:eb:32:25:8a",
+  "tests" : ["generic","PUCKJS","BLE","NFC"]
+}
