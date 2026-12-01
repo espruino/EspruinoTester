@@ -10,11 +10,38 @@ const BOARD_DIR = __dirname+"/boards/";
 const TEST_DIR = __dirname+"/tests/";
 const BINARY_DIR = __dirname+"/bin/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
-
 const GIT_HASH = "5ee8eb21559ef01c3d84750d4c8a0955762f2b1f";
-
 const flash = require("./lib/flash.js");
 const RJSON = require("relaxed-json");
+
+var options = {
+  noFlash  : false,
+  showHelp : false
+};
+
+console.log(`
+Espruino Tester
+---------------`.trim());
+for (var i=2;i<process.argv.length;i++) {
+  var arg = process.argv[i];
+  switch (arg) {
+    case "--help" : options.showHelp = true; break;
+    case "--no-flash" : options.noFlash = true; break;
+    default: console.log("Unknown argument : ", arg);
+             options.showHelp = true;
+	     break;
+  }
+}
+if (options.showHelp) {
+  console.log(`
+USAGE:
+          --help       show this message
+          --no-flash   do not reflash devices
+`);
+  process.exit(1);
+}
+
+
 var binaries = [];
 
 function getBinaryList() {
@@ -45,7 +72,8 @@ function extractNordicDFU(binary) {
   });
 }
 
-function testBoard(boardJSONfile) {
+function testBoard(boardJSONfile, options) {
+  options = options||{};
   console.log("=====================================================");
   console.log(" Testing "+boardJSONfile);
   console.log("=====================================================")
@@ -65,19 +93,23 @@ function testBoard(boardJSONfile) {
     });
   });
   
-  // find firmware
-  var binaryRegex = new RegExp(boardJSON.firmware.replace("%v",".*"));
-  boardJSON.binary = binaries.find(bin => bin.name.match(binaryRegex));
-  if (!boardJSON.binary) throw new Error("Binary not found!");
-  // Download
-  return fetch(boardJSON.binary.url)
-  .then(response => response.arrayBuffer())
-  .then(binaryContents => {
-    boardJSON.binary.contents = Buffer.from(binaryContents);
-    if (boardJSON.binary.name.endsWith(".zip")) {
-      return extractNordicDFU(boardJSON.binary);
-    }
-  })
+  var promise;
+  if (options.noFlash) {
+    promise = Promise.resolve();
+  } else {
+    // find firmware
+    var binaryRegex = new RegExp(boardJSON.firmware.replace("%v",".*"));
+    boardJSON.binary = binaries.find(bin => bin.name.match(binaryRegex));
+    if (!boardJSON.binary) throw new Error("Binary not found!");
+    // Download
+    promise =  fetch(boardJSON.binary.url)
+    .then(response => response.arrayBuffer())
+    .then(binaryContents => {
+      boardJSON.binary.contents = Buffer.from(binaryContents);
+      if (boardJSON.binary.name.endsWith(".zip")) {
+        return extractNordicDFU(boardJSON.binary);
+      }
+    })
   .then(() => {
     // reformat binary
     var binaryFileName = BINARY_DIR + boardJSON.binary.name;
@@ -104,7 +136,10 @@ function testBoard(boardJSONfile) {
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
     //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_pixljs.hex";
     return flashBoard(boardJSON, {filename:binaryFileName, offset:0|boardJSON.firmware_offset});
-  }).then(() => new Promise(resolve => {
+  });
+  }
+  // Finally run tests!
+  promise.then(() => new Promise(resolve => {
     var testList = tests.slice(0);
     runTest();
     function runTest() {
@@ -150,8 +185,8 @@ function flashBoard(boardJSON, options) {
 // ==============================================================
 
 getBinaryList().then(() => {
-  return testBoard("PIXLJS.json")
-  //return testBoard("ESPRUINOWIFI.json")
+  return testBoard("PIXLJS.json", options)
+  //return testBoard("ESPRUINOWIFI.json", options)
 }).then(() => {
   console.log("Done!");
   process.exit(0);
