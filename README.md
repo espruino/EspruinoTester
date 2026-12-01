@@ -18,9 +18,14 @@ For the tests you need:
 
 * An Espruino Bluetooth device named `TEST` that can be connected to
 
+Raspberry Pi 
+-------------
 
-Raspberry Pi Wiring
---------------------
+## Device
+
+Hostname `espruinotest`
+
+### Wiring
 
 | Connection         | PI A | PI B | Connection          |
 |--------------------|------|------|---------------------|
