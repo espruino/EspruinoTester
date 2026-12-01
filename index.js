@@ -95,7 +95,7 @@ function testBoard(boardJSONfile, options) {
   
   var promise;
   if (options.noFlash) {
-    promise = Promise.resolve();
+    promise = flashBoard(boardJSON, {noFlash:true});
   } else {
     // find firmware
     var binaryRegex = new RegExp(boardJSON.firmware.replace("%v",".*"));
@@ -139,7 +139,7 @@ function testBoard(boardJSONfile, options) {
   });
   }
   // Finally run tests!
-  promise.then(() => new Promise(resolve => {
+  return promise.then(() => new Promise(resolve => {
     var testList = tests.slice(0);
     runTest();
     function runTest() {
