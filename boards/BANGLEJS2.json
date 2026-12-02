@@ -3,8 +3,8 @@
   "firmware":"espruino_%v_banglejs2.zip",
   "firmware_offset": 155648, // 0x26000 targetlibs/nrf5x_15/nrf5x_linkers/linker_nrf52840_ble_espruino.ld 
   "pins" : {
-    "pi_swdio":27,
-    "pi_swclk":17,
+    "pi_swdio":9,
+    "pi_swclk":10,
   },
   "port" : "E3:D7:E3:1D:AB:2C",
   "tests" : ["generic","BLE"]
