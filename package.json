@@ -18,7 +18,7 @@
     "@abandonware/noble": "^1.9.2-24",
     "espruino": "^0.1.67",
     "jszip": "^3.10.1",
-    "onoff": "^6.0.3",
+    "opengpio": "^2.0.2",
     "relaxed-json": "^1.0.3"
   }
 }

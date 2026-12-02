@@ -185,8 +185,11 @@ function flashBoard(boardJSON, options) {
 // ==============================================================
 
 getBinaryList().then(() => {
-  return testBoard("BANGLEJS2.json", options)
+  return getBoardList();
+}).then(boards => {
+  //return testBoard("BANGLEJS2.json", options)
   //return testBoard("ESPRUINOWIFI.json", options)
+  //return testBoard("PIXLJS.json", options)
 }).then(() => {
   console.log("Done!");
   process.exit(0);
@@ -205,7 +208,7 @@ promise.then(_=>{
   process.exit(0);
 });*/
 
-
+// Returns a promise with all binaries listed
 function getBinaryList() {
   const url = BINARY_URL+GIT_HASH+"/";
   return fetch(url).then(response => response.text()).then(res => {
@@ -215,6 +218,13 @@ function getBinaryList() {
     });
     console.log("Found Binaries:\n  " + binaries.map(b=>b.name).join("\n  "));
   });
+}
+
+function getBoardList() {
+  let boards = require("fs").readdirSync(BOARD_DIR)
+   .filter(f => f.endsWith(".json"));
+  console.log("Found Boards:\n  " + boards.join("\n  "));
+  return Promise.resolve(boards);
 }
 
 function exec(cmd, workingDir) {

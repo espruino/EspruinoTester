@@ -14,8 +14,11 @@ Installation
 
 ```
 # install relevant stuff
-sudo apt install nodejs npm openocd libudev-dev dfu-util
+sudo apt install nodejs npm openocd libudev-dev dfu-util libgpiod-dev
 npm install
+
+# give us GPIO priviledges
+sudo usermod -aG gpio $USER
 
 # give node bluetooth priviledges
 sudo setcap cap_net_raw+eip $(eval readlink -f $(which node))
