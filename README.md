@@ -1,14 +1,38 @@
 Espruino Automatic test harness
 ===============================
 
+This repository is a test harness designed to test Espruino boards
+connected to a Raspberry Pi.
+
+
+
+Installation
+------------
+
 * Get a Raspberry Pi with default Raspbian, ensure SSH is enabled
 * ssh in
-* `sudo apt install nodejs npm openocd libudev-dev dfu-util`
+
+```
+# install relevant stuff
+sudo apt install nodejs npm openocd libudev-dev dfu-util
+npm install
+
+# give node bluetooth priviledges
+sudo setcap cap_net_raw+eip $(eval readlink -f $(which node))
+
+# Ensure Bluetooth is enabled
+rfkill list
+#0: hci0: Bluetooth
+#	Soft blocked: no
+#	Hard blocked: no
+```
 
 ```
 objcopy --input-target=ihex --output-target=binary
 s132_nrf52_3.1.0_softdevice.hex s132_nrf52_3.1.0_softdevice.bin
 ```
+
+
 
 
 TEST HARDWARE

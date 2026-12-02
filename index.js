@@ -10,7 +10,7 @@ const BOARD_DIR = __dirname+"/boards/";
 const TEST_DIR = __dirname+"/tests/";
 const BINARY_DIR = __dirname+"/bin/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
-const GIT_HASH = "5ee8eb21559ef01c3d84750d4c8a0955762f2b1f";
+const GIT_HASH = "6db58eb6a6b03f55ceef75bc13d66e9e55142192";
 const flash = require("./lib/flash.js");
 const RJSON = require("relaxed-json");
 
@@ -185,7 +185,7 @@ function flashBoard(boardJSON, options) {
 // ==============================================================
 
 getBinaryList().then(() => {
-  return testBoard("PIXLJS.json", options)
+  return testBoard("BANGLEJS2.json", options)
   //return testBoard("ESPRUINOWIFI.json", options)
 }).then(() => {
   console.log("Done!");
@@ -213,7 +213,7 @@ function getBinaryList() {
       var name = s.slice(6,-1);
       return { name : name, url : url+name };
     });
-    console.log("Found Binaries:", binaries);
+    console.log("Found Binaries:\n  " + binaries.map(b=>b.name).join("\n  "));
   });
 }
 

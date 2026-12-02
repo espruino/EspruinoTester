@@ -10,6 +10,6 @@
     "device_io":"D0"
   },
   "comms" : "ble",
-  "port" : "c6:f1:eb:32:25:8a",
+  "port" : "C6:F1:EB:32:25:8A",
   "tests" : ["generic","PIXLJS","BLE","NFC"]
 }
