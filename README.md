@@ -51,11 +51,17 @@ Usage
 ./index.js --board BANGLEJS2 --board PIXLJS
 ./index.js --no-flash       # just reset the board and run the tests
 ./index.js --test NFC       # only run tests whose path contains 'NFC'
+./index.js --bench-only     # only run the benchmarks (--no-bench skips them)
 ./index.js --help           # all options
 ```
 
 Output is kept short - the full debug log of each run is written to `logs/`.
-The exit code is 0 only if every test passed.
+The exit code is 0 only if every test (and benchmark) passed.
+
+After the tests, each board runs the benchmarks in `benchmarks/<dir>/` listed in its `benchmarks`
+entry (default `["generic"]`). They print the time each part took, measured with `Date.now()` on
+the board itself, so upload speed doesn't affect them. The summary shows a table of times for all
+boards, and they're saved to `logs/<date>-benchmarks.json`.
 
 A test passes if it prints a line containing just `PASS`, and fails if it prints `FAIL`,
 throws an uncaught exception, or doesn't finish within 20s. All tests for a board are run

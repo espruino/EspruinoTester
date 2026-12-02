@@ -11,6 +11,7 @@ const utils = require("./lib/utils.js");
 
 const BOARD_DIR = __dirname+"/boards/";
 const TEST_DIR = __dirname+"/tests/";
+const BENCHMARK_DIR = __dirname+"/benchmarks/";
 const BINARY_DIR = __dirname+"/bin/";
 const LOG_DIR = __dirname+"/logs/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
@@ -23,6 +24,8 @@ var options = {
   git : "master", // folder on BINARY_URL - 'master' is the latest build, or use a commit hash
   boards : [],
   testFilter : undefined,
+  tests : true,      // run tests
+  benchmarks : true, // run benchmarks (after the tests)
 };
 
 for (var i=2;i<process.argv.length;i++) {
@@ -36,6 +39,8 @@ for (var i=2;i<process.argv.length;i++) {
     case "--board" : options.boards.push(process.argv[++i]); break;
     case "--all" : options.boards = getBoardList(); break;
     case "--test" : options.testFilter = process.argv[++i]; break;
+    case "--no-bench" : options.benchmarks = false; break;
+    case "--bench-only" : options.tests = false; break;
     default: console.log("Unknown argument : ", arg);
              options.showHelp = true;
              break;
@@ -51,7 +56,9 @@ USAGE: ./index.js [options]
           --no-flash      do not reflash devices, just reset them
           --force-flash   always reflash, even if the device already has the right firmware
           --git HASH      use firmware built from this commit (default: master = latest)
-          --test TEXT     only run tests whose path contains TEXT
+          --test TEXT     only run tests (and benchmarks) whose path contains TEXT
+          --no-bench      don't run benchmarks after the tests
+          --bench-only    only run benchmarks, not tests
           --verbose, -v   show all debug output (it's always written to logs/)
 
 Boards: ${getBoardList().join(", ")}
@@ -192,17 +199,30 @@ function prepareESP32Firmware(boardJSON, binary) {
   };
 }
 
-function loadTests(boardJSON) {
+// Load all .js files in the given directories of baseDir (tests/ or benchmarks/)
+function loadTests(baseDir, dirs) {
   var tests = [];
-  boardJSON.tests.forEach(testDir => {
-    fs.readdirSync(TEST_DIR+testDir).filter(f=>f.endsWith(".js")).sort().forEach(testFile => {
-      var path = TEST_DIR + testDir + "/" + testFile;
+  dirs.forEach(testDir => {
+    fs.readdirSync(baseDir+testDir).filter(f=>f.endsWith(".js")).sort().forEach(testFile => {
+      var path = baseDir + testDir + "/" + testFile;
       if (options.testFilter && !path.includes(options.testFilter)) return;
       tests.push({ name : testDir+"/"+testFile, path : path,
                    content : fs.readFileSync(path).toString() });
     });
   });
   return tests;
+}
+
+/* A benchmark is run like a test (it must print PASS), and prints a line
+"BENCH <name> <ms>" for each thing it times, using Date.now() on the device.
+Returns [{name, ms}] */
+function parseBenchmarks(test) {
+  var results = [];
+  (test.output||"").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split(/\r\n|\n|\r/).forEach(line => {
+    var m = line.replace(/^[>\s]+/, "").trim().match(/^BENCH (\S+) ([\d.]+)$/);
+    if (m) results.push({ name : test.name.replace(/\.js$/,"")+"/"+m[1], ms : parseFloat(m[2]) });
+  });
+  return results;
 }
 
 // flashOptions = {filename, offset} or {files, storage} for ESP32, plus noFlash, forceFlash
@@ -229,8 +249,9 @@ function testBoard(boardName) {
   utils.log("=====================================================");
   var boardJSON = RJSON.parse(fs.readFileSync(BOARD_DIR+boardName+".json").toString());
   console.log(boardJSON);
-  var tests = loadTests(boardJSON);
-  var result = { board : boardJSON.board, tests : tests };
+  var tests = options.tests ? loadTests(TEST_DIR, boardJSON.tests) : [];
+  var benchmarks = options.benchmarks ? loadTests(BENCHMARK_DIR, boardJSON.benchmarks || ["generic"]) : [];
+  var result = { board : boardJSON.board, tests : tests, benchmarks : benchmarks };
   var start = Date.now();
 
   return Promise.resolve().then(() => {
@@ -238,7 +259,10 @@ function testBoard(boardName) {
     return prepareFirmware(boardJSON).then(fw => flashBoard(boardJSON,
       Object.assign(fw, { forceFlash : options.forceFlash })));
   }).then(() => {
-    return runner.runTests(boardJSON.port, tests, { baud : boardJSON.baud });
+    // benchmarks go on the same connection, after the tests
+    return runner.runTests(boardJSON.port, tests.concat(benchmarks), { baud : boardJSON.baud });
+  }).then(() => {
+    benchmarks.forEach(b => b.results = parseBenchmarks(b));
   }).catch(err => {
     utils.error("ERROR: "+(err.message||err));
     result.error = err.message||String(err);
@@ -258,8 +282,48 @@ function printSummary(results) {
     if (r.error || passed != r.tests.length) allPass = false;
     utils.log(`${r.board}: PASSED ${passed}/${r.tests.length} in ${(r.time/1000).toFixed(0)}s${r.error?"  ERROR: "+r.error:""}`);
     r.tests.forEach(t => utils.log(`  ${t.pass?"PASS":"FAIL"}  ${t.name}${t.reason?"  ("+t.reason+")":""}`));
+    // a benchmark that doesn't finish properly is a failure too
+    r.benchmarks.filter(b => !b.pass).forEach(b => {
+      allPass = false;
+      utils.log(`  FAIL  benchmark ${b.name}${b.reason?"  ("+b.reason+")":""}`);
+    });
   });
+  printBenchmarks(results);
   return allPass;
+}
+
+// Table of benchmark times in ms: one row per benchmark, one column per board
+function printBenchmarks(results) {
+  var names = [], times = {};
+  results.forEach(r => {
+    times[r.board] = {};
+    r.benchmarks.forEach(b => (b.results||[]).forEach(res => {
+      if (!names.includes(res.name)) names.push(res.name);
+      times[r.board][res.name] = res.ms;
+    }));
+  });
+  if (!names.length) return;
+  var boards = results.map(r => r.board);
+  var nameWidth = Math.max.apply(null, names.map(n => n.length));
+  var colWidth = Math.max.apply(null, boards.map(b => b.length).concat([8]));
+  utils.log("\nBENCHMARKS (ms, measured on the device - lower is better)");
+  utils.log("".padEnd(nameWidth)+boards.map(b => "  "+b.padStart(colWidth)).join(""));
+  names.forEach(n => utils.log(n.padEnd(nameWidth)+boards.map(b =>
+    "  "+(times[b][n]===undefined ? "-" : times[b][n].toFixed(1)).padStart(colWidth)).join("")));
+}
+
+// Save benchmark results next to the log file, so they can be compared over time
+function saveBenchmarks(results) {
+  var data = { date : new Date().toISOString(), git : options.git, boards : {} };
+  results.forEach(r => {
+    if (!r.benchmarks.length) return;
+    var board = data.boards[r.board] = {};
+    r.benchmarks.forEach(b => (b.results||[]).forEach(res => board[res.name] = res.ms));
+  });
+  if (!Object.keys(data.boards).length) return;
+  var file = logFile.replace(/\.log$/, "-benchmarks.json");
+  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  utils.log("Benchmark results: "+file);
 }
 
 // ==============================================================
@@ -280,6 +344,7 @@ var needBinaries = !options.noFlash;
   });
   return promise;
 }).then(() => {
+  saveBenchmarks(results);
   return printSummary(results);
 }, err => {
   utils.error("ERROR: "+(err.message||err));

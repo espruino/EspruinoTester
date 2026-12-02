@@ -12,5 +12,6 @@
   },
   "port" : "/dev/ttyUSB0",
   "baud" : 115200,
-  "tests" : ["generic","GRAPHICS","CRYPTO","AES"]
+  "tests" : ["generic","GRAPHICS","CRYPTO","AES"],
+  "benchmarks" : ["generic","GRAPHICS"] // directories under benchmarks/ to run after the tests
 }
