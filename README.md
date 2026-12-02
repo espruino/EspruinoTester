@@ -17,7 +17,7 @@ Installation
 
 ```
 # install relevant stuff
-sudo apt install nodejs npm openocd libudev-dev dfu-util libgpiod-dev
+sudo apt install nodejs npm openocd libudev-dev dfu-util libgpiod-dev esptool
 npm install
 
 # give us GPIO priviledges

@@ -118,9 +118,12 @@ function prepareFirmware(boardJSON) {
     return response.arrayBuffer();
   }).then(binaryContents => {
     binary.contents = Buffer.from(binaryContents);
+    if (binary.name.endsWith(".tgz"))
+      return prepareESP32Firmware(boardJSON, binary);
     if (binary.name.endsWith(".zip"))
       return extractNordicDFU(binary);
-  }).then(() => {
+  }).then(esp32 => {
+    if (esp32) return esp32;
     var binaryFileName = BINARY_DIR + binary.name;
     if (boardJSON.softdevice) {
       // if softdevice, create a full binary including the SD and app
@@ -145,6 +148,51 @@ function prepareFirmware(boardJSON) {
   });
 }
 
+// Parse an ESP32 partition table binary into [{type,subtype,offset,size,label}]
+function parseESP32Partitions(buf) {
+  var parts = [];
+  for (var i=0; i+32<=buf.length; i+=32) {
+    if (buf.readUInt16LE(i)!=0x50AA) break; // magic
+    parts.push({ type : buf[i+2], subtype : buf[i+3],
+                 offset : buf.readUInt32LE(i+4), size : buf.readUInt32LE(i+8),
+                 label : buf.toString("latin1", i+12, i+28).replace(/\0.*$/,"") });
+  }
+  return parts;
+}
+
+// ESP32 firmware comes as a .tgz with bootloader, partition table and app.
+// Returns {files:[{offset,filename}], storage:{offset,size}}
+function prepareESP32Firmware(boardJSON, binary) {
+  var tgzFile = BINARY_DIR + binary.name;
+  var dir = BINARY_DIR + binary.name.slice(0,-4);
+  fs.writeFileSync(tgzFile, binary.contents);
+  fs.rmSync(dir, {recursive:true, force:true});
+  require("child_process").execFileSync("tar", ["xzf", tgzFile, "-C", BINARY_DIR]);
+  fs.rmSync(tgzFile);
+  var files = fs.readdirSync(dir).filter(f => f.endsWith(".bin"));
+  console.log("TGZ contains files:", files);
+  var find = re => {
+    var f = files.find(f => re.test(f));
+    if (!f) throw new Error(`No file matching ${re} in ${binary.name}`);
+    return dir+"/"+f;
+  };
+  var bootloader = find(/^bootloader/), partitionTable = find(/^partition/), app = find(/^espruino/);
+  var parts = parseESP32Partitions(fs.readFileSync(partitionTable));
+  console.log("Partitions:", parts);
+  var appPart = parts.find(p => p.type==0 && p.label=="factory") || parts.find(p => p.type==0);
+  var storagePart = parts.find(p => p.type==1 && p.label=="storage");
+  if (!appPart) throw new Error("No app partition found in partition table");
+  var cfg = boardJSON.esptool || {};
+  return {
+    files : [
+      // ESP32 bootloader is at 0x1000 (0 on newer chips like C3/S3)
+      { offset : cfg.bootloader_offset!==undefined ? cfg.bootloader_offset : 0x1000, filename : bootloader },
+      { offset : cfg.partition_table_offset!==undefined ? cfg.partition_table_offset : 0x8000, filename : partitionTable },
+      { offset : appPart.offset, filename : app }],
+    storage : storagePart ? { offset : storagePart.offset, size : storagePart.size } : undefined
+  };
+}
+
 function loadTests(boardJSON) {
   var tests = [];
   boardJSON.tests.forEach(testDir => {
@@ -158,11 +206,14 @@ function loadTests(boardJSON) {
   return tests;
 }
 
-// options = {filename, offset, noFlash, forceFlash}
+// flashOptions = {filename, offset} or {files, storage} for ESP32, plus noFlash, forceFlash
 function flashBoard(boardJSON, flashOptions) {
-  if (boardJSON.pins.pi_swdio)
+  if (boardJSON.esptool)
+    return flash.ESP32(boardJSON, flashOptions);
+  var pins = boardJSON.pins || {};
+  if (pins.pi_swdio)
     return flash.NRF52(boardJSON, flashOptions);
-  if (boardJSON.pins.pi_boot0) {
+  if (pins.pi_boot0) {
     if (flashOptions.noFlash) {
       utils.log("No reset method for STM32 boards - skipping");
       return Promise.resolve();
@@ -185,10 +236,10 @@ function testBoard(boardName) {
 
   return Promise.resolve().then(() => {
     if (options.noFlash) return flashBoard(boardJSON, {noFlash:true});
-    return prepareFirmware(boardJSON).then(fw => flashBoard(boardJSON, {
-      filename : fw.filename, offset : fw.offset, forceFlash : options.forceFlash }));
+    return prepareFirmware(boardJSON).then(fw => flashBoard(boardJSON,
+      Object.assign(fw, { forceFlash : options.forceFlash })));
   }).then(() => {
-    return runner.runTests(boardJSON.port, tests);
+    return runner.runTests(boardJSON.port, tests, { baud : boardJSON.baud });
   }).catch(err => {
     utils.error("ERROR: "+(err.message||err));
     result.error = err.message||String(err);

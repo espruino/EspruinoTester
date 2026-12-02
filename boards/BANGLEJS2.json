@@ -7,5 +7,5 @@
     "pi_swclk":10,
   },
   "port" : "E3:D7:E3:1D:AB:2C",
-  "tests" : ["generic","BLE"]
+  "tests" : ["generic","BTN","JIT","BLE"]
 }

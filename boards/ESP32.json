@@ -1,0 +1,16 @@
+{
+  "board":"ESP32",
+  "firmware":"espruino_%v_esp32.tgz", // contains bootloader, partition table and app
+  "esptool" : {
+    "chip" : "esp32",
+    "flash_baud" : 921600,  // baud rate for flashing (460800 is slower, but try it if 921600 is unreliable)
+    "flash_mode" : "dio",
+    "flash_freq" : "40m",
+    "bootloader_offset" : 4096, // 0x1000
+    "partition_table_offset" : 32768 // 0x8000
+    // app and Storage locations are read from the partition table
+  },
+  "port" : "/dev/ttyUSB0",
+  "baud" : 115200,
+  "tests" : ["generic"]
+}

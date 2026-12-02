@@ -11,5 +11,5 @@
   },
   "comms" : "ble",
   "port" : "C6:F1:EB:32:25:8A",
-  "tests" : ["generic","PIXLJS","BLE","NFC"]
+  "tests" : ["generic","BTN","JIT","PIXLJS","BLE","NFC"]
 }
