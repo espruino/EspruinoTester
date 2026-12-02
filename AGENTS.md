@@ -39,8 +39,8 @@ The exit code is 0 only if every test passed. When something fails, read the new
 file in `logs/`: it has the OpenOCD output, every byte sent/received, and each test's output.
 
 Setup needs (see README): `nodejs npm openocd libudev-dev dfu-util libgpiod-dev python3-venv`, esptool from pip in `.venv/`,
-the user in the `gpio` group, `cap_net_raw` on node, and passwordless `sudo` (OpenOCD
-and dfu-util run under sudo).
+the user in the `gpio` group (OpenOCD bit-bangs via `/dev/gpiomem`, so it doesn't need root), `cap_net_raw`
+on node, and `sudo` for `dfu-util` (STM32 boards only - use `--no-flash` if sudo needs a password).
 
 ## Boards
 
@@ -103,47 +103,74 @@ A test is a plain JS file that is uploaded to the board as-is. The tools send `r
 each upload, so every test starts with a clean interpreter, but **Storage persists** between tests.
 
 **Result protocol** (`lib/runner.js`):
-- PASS: the board prints a line that is exactly `PASS` (`print("PASS")` / `console.log("PASS")`).
-- FAIL: it prints a line that is exactly `FAIL`, OR it throws an `Uncaught` error and doesn't
-  print a result within 3s, OR it takes longer than 20s, OR the connection drops.
-- Other output is fine and is shown (last 20 lines) when a test fails - print *why* something
-  failed, it makes failures much easier to diagnose.
+- PASS: the board prints a line that is exactly `PASS` (`print("PASS")` / `console.log("PASS")`), with no
+  `Uncaught` error anywhere in the output.
+- FAIL: it prints a line that is exactly `FAIL`, OR any `Uncaught` error appears (even if `PASS` follows -
+  a line with a SyntaxError is otherwise silently skipped), OR it takes longer than 20s, OR the connection drops.
+- Other output is fine and is shown (last 20 lines) when a test fails.
 
-Typical shape:
+**Structure** - copy an existing file such as `tests/generic/array.js`:
 
 ```js
-{
-  var res = [];
-  res.push(someCall() === expected);
-  setTimeout(function() {          // async is fine, just print the result at the end
-    res.push(somethingElse);
-    console.log(res.every(a=>a) ? "PASS" : "FAIL");
-  }, 100);
+// What this tests
+var _n=0,_f=0;
+function check(name, ok) { // ok is a function returning true on success
+  _n++;
+  try { if (typeof ok=="function") ok=ok(); } catch (e) { print("THREW:", name, e); ok=false; }
+  if (!ok) { _f++; print("FAILED:", name); }
+}
+function done() { print((_n-_f)+"/"+_n+" checks passed"); print(_f ? "FAIL" : "PASS"); }
+
+{ // run as one block, once fully uploaded
+check("Array.map", () => [1,2,3].map(x=>x*2)=="2,4,6");
+setTimeout(function() {   // async is fine - call done() at the end
+  check("later", () => true);
+  done();
+}, 100);
 }
 ```
 
-For many checks, use a small `check(name, ok)` helper that prints the name of each failing
-check, and print one summary `PASS`/`FAIL` at the end (see `tests/JIT/jit.js`).
+- **Wrap the body in `{ }`**. Espruino runs uploaded code statement by statement *while the rest is still
+  arriving*. Without a block: event/promise callbacks run between lines (so "is it async?" checks are wrong),
+  and anything slow (loops, JIT compiling) makes the input FIFO overflow (`New interpreter error: FIFO_FULL`)
+  and the rest of the code arrives corrupted (`"hile" is not defined`). This is worst over BLE.
+- **Make checks lazy** (`() => expr`), so a missing function (`Function "x" not found!`) fails one check
+  instead of throwing out of the whole block.
+- Keep files modest (a few KB) and don't do long busy loops: the ESP32's watchdog reboots it if JS runs for
+  ~10s without yielding (e.g. 1000s of `getPixel` calls - count bits in `g.buffer` instead).
 
-Guidelines:
-- Put a test in `generic/` only if it works on **every** board, including the ESP32 (Xtensa,
-  no JIT, `BTN` is the inverted BOOT button on D0 with an external pull-up). Feature-specific
-  tests go in their own directory, which the boards that support it list - eg. `JIT/` (ARM
-  boards only) and `BTN/` (assumes a button with an internal pull-down).
-- Don't hardcode anything chip-specific (serial numbers, MAC addresses, NFC UIDs - bytes 1-8 of
-  `NfcData` - etc.); it will only pass on one device. Compare against values derived on the
-  device, or skip those bytes.
-- Avoid printing a bare `PASS` line anywhere except as the final result.
-- Keep each test well under 20s; BLE scan tests use short timeouts (~800ms).
-- `BLE/NRF_requestDevice.js` needs a Bangle.js advertising nearby, so it fails if none is around.
-- JIT tests: a function that can't be JITed silently falls back to the interpreter, so check
-  it was compiled: `typeof f["\xFFjit"] == "string"` (README_JIT.md's `"\xffcod"` is outdated;
-  `f.toString()` also shows `[JIT]`). The `"jit"` directive survives the upload minifier.
+**Which directory:**
+- `generic/` must pass on **every** board (Pixl.js, Bangle.js 2, ESP32 - Xtensa, no JIT, BOOT button on
+  D0 with an external pull-up - and Espruino WiFi). Otherwise make/choose a feature directory and list it in
+  the boards that have that feature. Existing ones: `JIT` (ARM only), `BTN` (button with internal pull-down;
+  not Bangle.js 2 - its setWatch doesn't see pull changes), `GRAPHICS` (offscreen `Graphics.createArrayBuffer`,
+  `4x6`/`Vector` fonts only), `CRYPTO` (SHA1-512; Pixl.js only has SHA1), `AES` (WiFi, ESP32), `UTF8`,
+  `BATTERY` (`E.getBattery`), `TEMPERATURE` (not ESP32: returns a constant 128), `BANGLEJS2`, `BLE`, `NFC`.
+- Low-flash builds (Pixl.js, Espruino WiFi) leave out things like `findFont`, `blendColor`, most fonts and UTF8.
 
-Iterating on a test: `./index.js --no-flash --test <name>` takes ~10s. To find out
-what the firmware actually does (exact values, internal property names - `trace(obj)` is
-useful), upload a throwaway script with `require("./lib/runner.js").runTests(port, [{name, path, content}])`
-and read `test.output` (pass `{baud:115200}` as a third argument for serial boards like the ESP32).
+**What Espruino's JS doesn't support** (don't use it in tests unless testing for it): spread arguments
+(`f(...a)`), default parameters, array destructuring, `**`, regex `{n}` quantifiers and `+`/`*` on groups,
+`String.replace` with a function, `Array.prototype.x` (built-in methods are only found on instances: `[].map`).
+
+**Known firmware issues the tests catch** (as of 2v29.561 - fix the firmware, not the test):
+- `generic/E_defrag.js`: `E.defrag()` corrupts the code that's currently executing (all boards).
+- `generic/json_number.js`: `""+1e21`=="10e+20", `parseFloat("e")`==0 not NaN, `JSON.stringify(undefined)`
+  returns `null` not `undefined` (all boards).
+- `generic/math.js`: `Math.atan` is ~1.6% out on Pixl.js; `Math.wrap(-5.5,5)`==-0.5 (not 4.5) on Bangle.js 2.
+- `generic/function_error_regexp.js`: `null.x` throws `Error`, not `TypeError`, on Bangle.js 2.
+- Bangle.js 2 results above are from 2v29.392: flashing 2v29.561 verifies, but the board is back on 2v29.392
+  after a reset (probably its bootloader restoring an image from external flash).
+
+- Don't hardcode anything chip-specific (serial numbers, MAC addresses, NFC UIDs - bytes 1-8 of `NfcData`).
+- `BLE/NRF_requestDevice.js` needs a Bangle.js advertising nearby.
+- Don't call things that reboot, drop the connection or wipe user data: `E.reboot`, `E.setConsole`,
+  `NRF.disconnect/restart/sleep/setServices` (setServices queues a BLE restart), `Bangle.off/softOff/factoryReset`,
+  `load()`, `Storage.eraseAll/compact` (Bangle.js 2 Storage holds the user's apps). Clean up Storage files you write.
+- JIT tests: check functions really compiled: `typeof f["\xFFjit"] == "string"`.
+
+Iterating: `./index.js --no-flash --board X --test <name>`. To find out what the firmware actually does,
+upload a throwaway script with `require("./lib/runner.js").runTests(port, [{name, path, content}], {baud})`
+and read `test.output` (`trace(obj)` shows internal properties).
 
 ## Gotchas / conventions
 
@@ -154,7 +181,8 @@ and read `test.output` (pass `{baud:115200}` as a third argument for serial boar
 - The runner disables noble (`Espruino.Config.BLUETOOTH_LOW_ENERGY = false`) so only node-ble/BlueZ
   is used; having both scanning made connections much slower.
 - The first BLE connect right after flashing often fails with `Service not available` while the
-  board boots; the runner retries (4 attempts).
+  board boots; the runner retries (4 attempts). The module can also throw from its connect callbacks;
+  `index.js` catches uncaught exceptions so that doesn't end the run.
 - Most of the module's output goes to the log file only; use `utils.log`/`utils.error` for
   things that should appear in the terminal.
 - Don't commit generated firmware (`bin/espruino_*.bin`), `openocd/tester.cfg` or `logs/`.

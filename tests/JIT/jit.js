@@ -15,6 +15,7 @@ function check(name, f, ok) {
 var out = []; // for checking side effects/call order
 function p(x) { out.push(x); }
 
+{ // run as one block, once fully uploaded - JIT compiling as each function arrives over BLE can overflow the input buffer
 // ---------------------------------------------------- Constants & return values
 function jitInt() {'jit';return 1;}
 check("return int", jitInt, () => jitInt()===1);
@@ -163,3 +164,4 @@ check("JIT faster than interpreter", jitLoop, () => tJit < tNoJit);
 var _passed = _results.filter(r=>r).length;
 print("JIT: "+_passed+"/"+_results.length+" checks passed");
 print(_passed==_results.length ? "PASS" : "FAIL");
+}

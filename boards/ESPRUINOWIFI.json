@@ -9,5 +9,5 @@
     "device_io":"B15"
   },
   "port" : "/dev/ttyACM0",
-  "tests" : ["generic","BTN","JIT"]
+  "tests" : ["generic","BTN","JIT","GRAPHICS","CRYPTO","AES","TEMPERATURE"]
 }

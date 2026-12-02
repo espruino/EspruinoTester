@@ -265,6 +265,13 @@ function printSummary(results) {
 
 // ==============================================================
 
+// The 'espruino' module can throw from inside its BLE connect callbacks if a
+// connection fails (it calls the open callback twice). Don't let that kill the
+// whole run - the runner's retries/timeouts deal with the failed connection.
+process.on("uncaughtException", err => {
+  utils.error("Uncaught exception (continuing): "+(err.stack||err));
+});
+
 var results = [];
 var needBinaries = !options.noFlash;
 (needBinaries ? getBinaryList() : Promise.resolve()).then(() => {

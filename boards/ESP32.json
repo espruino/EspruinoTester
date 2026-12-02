@@ -12,5 +12,5 @@
   },
   "port" : "/dev/ttyUSB0",
   "baud" : 115200,
-  "tests" : ["generic"]
+  "tests" : ["generic","GRAPHICS","CRYPTO","AES"]
 }
