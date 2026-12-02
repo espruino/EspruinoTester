@@ -22,7 +22,7 @@ var options = {
   forceFlash : false,
   showHelp : false,
   verbose : false,
-  git : "master", // folder on BINARY_URL - 'master' is the latest build, or use a commit hash
+  git : "master", // folder on BINARY_URL: a branch name - 'master' is the latest build. Old commits aren't kept
   boards : [],
   testFilter : undefined,
   tests : true,      // run tests
@@ -56,7 +56,7 @@ USAGE: ./index.js [options]
           --all           test all boards in boards/ (the default)
           --no-flash      do not reflash devices, just reset them
           --force-flash   always reflash, even if the device already has the right firmware
-          --git HASH      use firmware built from this commit (default: master = latest)
+          --git BRANCH    use the latest firmware built from this branch (default: master)
           --test TEXT     only run tests (and benchmarks) whose path contains TEXT
           --no-bench      don't run benchmarks after the tests
           --bench-only    only run benchmarks, not tests
@@ -296,50 +296,64 @@ function testBoard(boardName) {
 }
 
 /* Write results/<git hash>.<board>.json for later graphing/analysis - see
-README.md for the format. Each run for the same commit and board overwrites
-the file, except that the firmware size is kept from an earlier run if this
-run didn't download the firmware (--no-flash) */
+results/README.md for the format. Runs for the same commit and board are
+merged: each test/benchmark keeps its latest result, and each run is listed
+in `runs`. So a run with --test or --bench-only only updates what it ran. */
 function writeResultsFile(r) {
   var env = (r.info && r.info.env) || {};
-  var gitCommit = env.GIT_COMMIT || (options.git!="master" ? options.git : undefined);
+  var gitCommit = env.GIT_COMMIT; // from the board itself
   var file = RESULTS_DIR + (gitCommit||"unknown") + "." + r.board + ".json";
-  var firmware = r.firmware || { file : null, size : null };
-  if (firmware.size==null && gitCommit && fs.existsSync(file)) {
+  var data;
+  // don't merge into unknown.<board>.json - it could be from any firmware
+  if (gitCommit && fs.existsSync(file)) {
     try {
-      var old = JSON.parse(fs.readFileSync(file).toString());
-      if (old.firmware && old.firmware.size_bytes!=null)
-        firmware = { file : old.firmware.file, size : old.firmware.size_bytes };
-    } catch (e) {}
+      data = JSON.parse(fs.readFileSync(file).toString());
+      if (data.format!=2) data = undefined; // older layout - start again
+    } catch (e) { data = undefined; }
   }
-  var data = {
-    format : 1, // bump if the layout of this file changes
+  data = data || {
+    format : 2, // bump if the layout of this file changes
     board : r.board,
     git_commit : gitCommit || null,
-    version : env.VERSION || null,
+    version : null,
+    updated : null,
+    firmware : { file : null, size_bytes : null },
+    device : { env : null, memory : null },
+    runs : [],
+    tests : { total : 0, passed : 0, failed : 0, results : [] },
+    benchmarks : { results : {}, failed : [] },
+  };
+  data.version = env.VERSION || data.version;
+  data.updated = new Date().toISOString();
+  if (r.firmware && r.firmware.size!=null) // only known if this run downloaded it
+    data.firmware = { file : r.firmware.file, size_bytes : r.firmware.size };
+  if (r.info) data.device = { env : r.info.env, memory : r.info.memory };
+  data.runs.push({
     date : r.date.toISOString(),
     duration_ms : r.time,
-    flashed : r.flashed, // false if run with --no-flash (firmware already on the board)
-    filter : options.testFilter || null, // if set, only tests/benchmarks with this in their path were run
-    error : r.error || null, // board-level error (eg. couldn't flash or connect)
-    firmware : { file : firmware.file || null, size_bytes : firmware.size!=null ? firmware.size : null },
-    device : {
-      env : r.info ? r.info.env : null,       // process.env on the board
-      memory : r.info ? r.info.memory : null, // process.memory() after reset, before any test
-    },
-    tests : {
-      total : r.tests.length,
-      passed : r.tests.filter(t => t.pass).length,
-      failed : r.tests.filter(t => !t.pass).length,
-      results : r.tests.map(t => ({ name : t.name, pass : !!t.pass, reason : t.reason || null, duration_ms : t.time || 0 })),
-    },
-    benchmarks : {
-      // name -> ms, measured with Date.now() on the board. Lower is better
-      results : {},
-      // benchmark files that didn't finish properly (their results may be missing)
-      failed : r.benchmarks.filter(b => !b.pass).map(b => ({ name : b.name, reason : b.reason || null })),
-    },
-  };
-  r.benchmarks.forEach(b => (b.results||[]).forEach(res => data.benchmarks.results[res.name] = res.ms));
+    flashed : r.flashed,
+    filter : options.testFilter || null,
+    tests_run : r.tests.filter(t => t.pass!==undefined).length,
+    benchmarks_run : r.benchmarks.filter(b => b.pass!==undefined).length,
+    error : r.error || null,
+  });
+  // tests: replace results by name. Skip tests that never ran (eg. flashing failed)
+  r.tests.filter(t => t.pass!==undefined).forEach(t => {
+    var entry = { name : t.name, pass : !!t.pass, reason : t.reason || null,
+                  duration_ms : t.time || 0, date : r.date.toISOString() };
+    var i = data.tests.results.findIndex(x => x.name==t.name);
+    if (i>=0) data.tests.results[i] = entry; else data.tests.results.push(entry);
+  });
+  data.tests.results.sort((a,b) => a.name<b.name ? -1 : a.name>b.name ? 1 : 0);
+  data.tests.total = data.tests.results.length;
+  data.tests.passed = data.tests.results.filter(t => t.pass).length;
+  data.tests.failed = data.tests.total - data.tests.passed;
+  // benchmarks: replace times by name, and update the list of benchmark files that failed
+  r.benchmarks.filter(b => b.pass!==undefined).forEach(b => {
+    (b.results||[]).forEach(res => data.benchmarks.results[res.name] = res.ms);
+    data.benchmarks.failed = data.benchmarks.failed.filter(f => f.name!=b.name);
+    if (!b.pass) data.benchmarks.failed.push({ name : b.name, reason : b.reason || null });
+  });
   fs.mkdirSync(RESULTS_DIR, {recursive:true});
   fs.writeFileSync(file, JSON.stringify(data, null, 2)+"\n");
   utils.log("Results: "+file);

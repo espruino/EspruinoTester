@@ -70,8 +70,9 @@ boards, and they're saved to `logs/<date>-benchmarks.json`.
 RESULTS FILES
 -------------
 
-Each board's run is also written to `results/<git hash>.<BOARD>.json` (firmware size, test and
-benchmark results) for tools that graph and compare results. The format is in `results/README.md`.
+Each board's results are also written to `results/<git hash>.<BOARD>.json` (firmware size, test and
+benchmark results) for tools that graph and compare results. Runs for the same firmware are merged, so a
+run with `--test` only updates the tests it ran. The format is in `results/README.md`.
 
 A test passes if it prints a line containing just `PASS`, and fails if it prints `FAIL`,
 throws an uncaught exception, or doesn't finish within 20s. All tests for a board are run
