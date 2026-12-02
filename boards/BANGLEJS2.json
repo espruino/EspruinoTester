@@ -6,6 +6,6 @@
     "pi_swdio":9,
     "pi_swclk":10,
   },
-  "port" : "E3:D7:E3:1D:AB:2C",
+  "port" : "DC:0D:4A:EF:0D:1F",
   "tests" : ["generic","JIT","GRAPHICS","CRYPTO","UTF8","BATTERY","TEMPERATURE","BANGLEJS2","BLE"]
 }

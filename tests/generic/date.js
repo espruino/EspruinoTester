@@ -34,7 +34,7 @@ check("timezone", () => (function(){
   return r; })());
 check("DST", () => (function(){
   E.setDST(60,0,4,0,2,0,60,4,0,9,0,120); // UK
-  var r = !!new Date("2025-07-01T12:00:00Z").getIsDST() && !new Date("2025-01-01T12:00:00Z").getIsDST() &&
+  var r = new Date("2025-07-01T12:00:00Z").getIsDST()===true && new Date("2025-01-01T12:00:00Z").getIsDST()===false &&
           new Date("2025-07-01T12:00:00Z").getHours()==13;
   E.setDST(0,0,0,0,0,0,0,0,0,0,0,0);
   return r; })());

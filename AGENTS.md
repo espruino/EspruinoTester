@@ -60,6 +60,12 @@ on node, and `sudo` for `dfu-util` (STM32 boards only - use `--no-flash` if sudo
 The flashing method is picked from the board file: `esptool` => ESP32, `pins.pi_swdio` => nRF52,
 `pins.pi_boot0` => STM32. See `boards/ESP32.json` for the `esptool` block.
 
+A board's `port` must be the BLE address of the board that is *wired* to the Pi - there are other Bangle.js
+watches nearby, and testing one while flashing another looks like "flashing doesn't work". To check, read the
+address from the chip's FICR over SWD (`read_memory 0x100000A4 32 2` in OpenOCD; the address is
+`((word1 & 0xFFFF) | 0xC000)` then `word0`, most significant byte first) and compare it with `port`. The wired
+Bangle.js 2 is `DC:0D:4A:EF:0D:1F`.
+
 Wiring is in the README table (Pixl.js SWD on 27/17, Bangle.js 2 on 9/10,
 Espruino WiFi boot0/rst on 22/23). The ESP32 is on USB (`/dev/ttyUSB0`, 115200 baud).
 
@@ -156,10 +162,7 @@ setTimeout(function() {   // async is fine - call done() at the end
 - `generic/E_defrag.js`: `E.defrag()` corrupts the code that's currently executing (all boards).
 - `generic/json_number.js`: `""+1e21`=="10e+20", `parseFloat("e")`==0 not NaN, `JSON.stringify(undefined)`
   returns `null` not `undefined` (all boards).
-- `generic/math.js`: `Math.atan` is ~1.6% out on Pixl.js; `Math.wrap(-5.5,5)`==-0.5 (not 4.5) on Bangle.js 2.
-- `generic/function_error_regexp.js`: `null.x` throws `Error`, not `TypeError`, on Bangle.js 2.
-- Bangle.js 2 results above are from 2v29.392: flashing 2v29.561 verifies, but the board is back on 2v29.392
-  after a reset (probably its bootloader restoring an image from external flash).
+- `generic/math.js`: `Math.atan` is ~1.6% out on Pixl.js.
 
 - Don't hardcode anything chip-specific (serial numbers, MAC addresses, NFC UIDs - bytes 1-8 of `NfcData`).
 - `BLE/NRF_requestDevice.js` needs a Bangle.js advertising nearby.

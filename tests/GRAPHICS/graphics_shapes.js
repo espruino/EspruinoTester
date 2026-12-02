@@ -28,7 +28,7 @@ check("setRotation", () => (function(){ var g=Graphics.createArrayBuffer(16,8,1)
 check("getModified", () => (function(){ g1.clear(); g1.getModified(true); g1.setPixel(5,6); var m=g1.getModified(true); return m && m.x1==5 && m.y1==6; })());
 var g8 = Graphics.createArrayBuffer(8,8,8);
 check("8bpp", () => (function(){ g8.setColor(123).setPixel(1,1); return g8.getPixel(1,1)==123 && g8.getBPP()==8; })());
-check("toColor", () => (g1.toColor(1,1,1)&1)==1 && g1.toColor(0,0,0)==0);
+check("toColor", () => g1.toColor(1,1,1)==1 && g1.toColor(0,0,0)==0);
 check("asImage/drawImage", () => (function(){ g1.clear().fillRect(0,0,3,3); var im=g1.asImage(); var g2=Graphics.createArrayBuffer(32,32,1); g2.drawImage(im,10,10); return im.width==32 && g2.getPixel(10,10) && g2.getPixel(13,13) && !g2.getPixel(14,14); })());
 check("imageMetrics", () => (function(){ var m=g1.imageMetrics(g1.asImage()); return m.width==32 && m.height==32; })());
 check("asURL/asBMP", () => g1.asURL().startsWith("data:image/bmp;base64,") && g1.asBMP().startsWith("BM"));
