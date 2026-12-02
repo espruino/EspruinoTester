@@ -2,7 +2,10 @@ Espruino Automatic test harness
 ===============================
 
 This repository is a test harness designed to test Espruino boards
-connected to a Raspberry Pi.
+connected to a Raspberry Pi. It's currently set up to program and
+test a connected Pixl.js board with the latest firmware. Please can you 
+run it and make any improvements needed. It'd be nice if you could
+see if you can make flashing any quicker.
 
 
 
@@ -34,8 +37,6 @@ rfkill list
 objcopy --input-target=ihex --output-target=binary
 s132_nrf52_3.1.0_softdevice.hex s132_nrf52_3.1.0_softdevice.bin
 ```
-
-
 
 
 Usage
