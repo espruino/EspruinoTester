@@ -27,6 +27,10 @@ python3 -m venv .venv
 # give us GPIO priviledges
 sudo usermod -aG gpio $USER
 
+# let dfu-util flash STM32 boards (Espruino WiFi) without sudo - users in 'plugdev'
+sudo cp udev/99-espruino-tester.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+sudo usermod -aG plugdev $USER
+
 # give node bluetooth priviledges
 sudo setcap cap_net_raw+eip $(eval readlink -f $(which node))
 

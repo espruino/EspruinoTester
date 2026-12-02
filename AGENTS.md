@@ -43,7 +43,8 @@ file in `logs/`: it has the OpenOCD output, every byte sent/received, and each t
 
 Setup needs (see README): `nodejs npm openocd libudev-dev dfu-util libgpiod-dev python3-venv`, esptool from pip in `.venv/`,
 the user in the `gpio` group (OpenOCD bit-bangs via `/dev/gpiomem`, so it doesn't need root), `cap_net_raw`
-on node, and `sudo` for `dfu-util` (STM32 boards only - use `--no-flash` if sudo needs a password).
+on node, and `udev/99-espruino-tester.rules` installed so `dfu-util` can open the STM32 in DFU mode without sudo
+(user in `plugdev`).
 
 ## Boards
 

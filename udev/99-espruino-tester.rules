@@ -1,0 +1,5 @@
+# Lets users in the 'plugdev' group flash STM32 boards (eg. Espruino WiFi) with
+# dfu-util without sudo. dfu-util's own rule only uses TAG+="uaccess", which
+# gives access to someone logged in at the Pi's screen, not over SSH.
+# Install: sudo cp udev/99-espruino-tester.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", MODE="0660", GROUP="plugdev"
