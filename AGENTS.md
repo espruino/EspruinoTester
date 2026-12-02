@@ -26,8 +26,8 @@ results can be affected by wiring, radio conditions and nearby devices.
 ## Running
 
 ```
-./index.js                         # PIXLJS (default): download latest master firmware, flash, test
-./index.js --board BANGLEJS2       # repeatable; --all for every board in boards/
+./index.js                         # all boards in boards/: download latest master firmware, flash, test
+./index.js --board BANGLEJS2       # just this board (repeatable)
 ./index.js --no-flash              # just reset the board (quickest way to iterate on tests)
 ./index.js --no-flash --test NFC   # only tests whose path contains 'NFC'
 ./index.js --force-flash           # rewrite firmware even if the chip already matches

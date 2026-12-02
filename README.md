@@ -47,7 +47,7 @@ Usage
 -----
 
 ```
-./index.js                  # download latest firmware, flash PIXLJS and run its tests
+./index.js                  # download latest firmware, flash every board in boards/ and run its tests
 ./index.js --board BANGLEJS2 --board PIXLJS
 ./index.js --no-flash       # just reset the board and run the tests
 ./index.js --test NFC       # only run tests whose path contains 'NFC'

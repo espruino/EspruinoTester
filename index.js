@@ -14,7 +14,6 @@ const TEST_DIR = __dirname+"/tests/";
 const BINARY_DIR = __dirname+"/bin/";
 const LOG_DIR = __dirname+"/logs/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
-const DEFAULT_BOARDS = ["PIXLJS"]; // boards to test if none given on the command line
 
 var options = {
   noFlash  : false,
@@ -47,8 +46,8 @@ if (options.showHelp) {
 
 USAGE: ./index.js [options]
           --help          show this message
-          --board NAME    test the board in boards/NAME.json (can be repeated, default ${DEFAULT_BOARDS.join(",")})
-          --all           test all boards in boards/
+          --board NAME    test the board in boards/NAME.json (can be repeated, default: all boards)
+          --all           test all boards in boards/ (the default)
           --no-flash      do not reflash devices, just reset them
           --force-flash   always reflash, even if the device already has the right firmware
           --git HASH      use firmware built from this commit (default: master = latest)
@@ -59,7 +58,7 @@ Boards: ${getBoardList().join(", ")}
 `);
   process.exit(1);
 }
-if (!options.boards.length) options.boards = DEFAULT_BOARDS;
+if (!options.boards.length) options.boards = getBoardList();
 
 fs.mkdirSync(LOG_DIR, {recursive:true});
 const logFile = LOG_DIR + new Date().toISOString().replace(/[:.]/g,"-").slice(0,19) + ".log";
