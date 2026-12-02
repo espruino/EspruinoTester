@@ -4,3 +4,4 @@ logs/
 openocd/tester.cfg
 bin/espruino_*
 bin/blank_*.bin
+.venv/

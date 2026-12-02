@@ -38,7 +38,7 @@ results can be affected by wiring, radio conditions and nearby devices.
 The exit code is 0 only if every test passed. When something fails, read the newest
 file in `logs/`: it has the OpenOCD output, every byte sent/received, and each test's output.
 
-Setup needs (see README): `nodejs npm openocd libudev-dev dfu-util libgpiod-dev`,
+Setup needs (see README): `nodejs npm openocd libudev-dev dfu-util libgpiod-dev python3-venv`, esptool from pip in `.venv/`,
 the user in the `gpio` group, `cap_net_raw` on node, and passwordless `sudo` (OpenOCD
 and dfu-util run under sudo).
 
@@ -87,13 +87,15 @@ Espruino WiFi boot0/rst on 22/23). The ESP32 is on USB (`/dev/ttyUSB0`, 115200 b
 - Firmware is `espruino_<ver>_esp32.tgz` (bootloader, partition table, app). It's unpacked into
   `bin/`; the app and `storage` partition offsets are read from the partition table. The bootloader
   goes at 0x1000 on ESP32 (0 on C3/S3 - set `bootloader_offset`).
-- Debian's esptool has no stub flasher, so everything uses `--no-stub` (the ROM loader). The ROM
-  can write (compressed) and `verify_flash` (on-chip MD5), but **can't** `erase_region` and its
-  `read_flash` fails with checksum errors. Storage is blanked by writing a compressed block of 0xFF.
-  Installing esptool from pip (which includes the stub) would make flashing faster.
-- `verify_flash` first: if it matches, only Storage is blanked (~8s); otherwise everything,
-  including blank Storage, is written in one call at 921600 baud (~35s). esptool resets the
-  board via RTS afterwards; opening the port for tests doesn't reset it.
+- esptool v5 comes from pip, installed in `.venv/` (`python3 -m venv .venv && .venv/bin/pip install esptool`);
+  `lib/flash.js` uses `.venv/bin/esptool` if present, else `esptool` on the PATH. Use v5 syntax
+  (`write-flash`, `--flash-mode`, `--after no-reset`). Don't use Debian's `esptool` package: it has
+  no stub flasher, so it crashes unless you pass `--no-stub`, and without the stub there is no
+  `erase-region` and writing is ~50% slower.
+- `verify-flash` first (on-chip MD5): if it matches, Storage is just cleared with `erase-region`
+  (~6s total); otherwise everything is written in one call, with Storage blanked by a compressed
+  block of 0xFF (~23s). 921600 baud is the max for the board's CP210x - 1.5M/2M baud fail.
+  esptool resets the board via RTS afterwards; opening the port for tests doesn't reset it.
 
 ## Writing tests
 

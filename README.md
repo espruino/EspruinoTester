@@ -17,8 +17,12 @@ Installation
 
 ```
 # install relevant stuff
-sudo apt install nodejs npm openocd libudev-dev dfu-util libgpiod-dev esptool
+sudo apt install nodejs npm openocd libudev-dev dfu-util libgpiod-dev python3-venv
 npm install
+
+# esptool for ESP32 - from pip, as Debian's package lacks the stub flasher (much slower)
+python3 -m venv .venv
+.venv/bin/pip install esptool
 
 # give us GPIO priviledges
 sudo usermod -aG gpio $USER
