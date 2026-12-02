@@ -24,6 +24,6 @@ check("parseFloat", () => parseFloat("3.5e2")==350 && parseFloat(".5")==0.5 && i
 check("isNaN/isFinite", () => isNaN(NaN) && !isNaN(1) && isFinite(1) && !isFinite(Infinity) && !isFinite(NaN));
 check("Infinity/NaN", () => 1/0==Infinity && -1/0==-Infinity && NaN!=NaN);
 check("Boolean", () => Boolean(1)===true && Boolean("")===false && Boolean([])===true);
-check("float printing", () => ""+0.1=="0.1" && ""+1e21=="1e21" && ""+(-0.5)=="-0.5" && ""+123456789=="123456789");
+check("float printing", () => ""+0.1=="0.1" && ""+1e21=="1e+21" && ""+(-0.5)=="-0.5" && ""+123456789=="123456789");
 done();
 }
