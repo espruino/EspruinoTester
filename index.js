@@ -1,269 +1,232 @@
 #!/usr/bin/node
 /*
-
-sudo apt install libudev-dev dfu-util
-npm install
-
+Espruino Tester - flashes the latest Espruino firmware onto boards connected
+to a Raspberry Pi and runs tests on them. See README.md.
 */
+const fs = require("fs");
+const RJSON = require("relaxed-json");
+const flash = require("./lib/flash.js");
+const runner = require("./lib/runner.js");
+const utils = require("./lib/utils.js");
 
 const BOARD_DIR = __dirname+"/boards/";
 const TEST_DIR = __dirname+"/tests/";
 const BINARY_DIR = __dirname+"/bin/";
+const LOG_DIR = __dirname+"/logs/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
-const GIT_HASH = "6db58eb6a6b03f55ceef75bc13d66e9e55142192";
-const flash = require("./lib/flash.js");
-const RJSON = require("relaxed-json");
+const DEFAULT_BOARDS = ["PIXLJS"]; // boards to test if none given on the command line
 
 var options = {
   noFlash  : false,
-  showHelp : false
+  forceFlash : false,
+  showHelp : false,
+  verbose : false,
+  git : "master", // folder on BINARY_URL - 'master' is the latest build, or use a commit hash
+  boards : [],
+  testFilter : undefined,
 };
 
-console.log(`
-Espruino Tester
----------------`.trim());
 for (var i=2;i<process.argv.length;i++) {
   var arg = process.argv[i];
   switch (arg) {
     case "--help" : options.showHelp = true; break;
     case "--no-flash" : options.noFlash = true; break;
+    case "--force-flash" : options.forceFlash = true; break;
+    case "--verbose" : case "-v" : options.verbose = true; break;
+    case "--git" : options.git = process.argv[++i]; break;
+    case "--board" : options.boards.push(process.argv[++i]); break;
+    case "--all" : options.boards = getBoardList(); break;
+    case "--test" : options.testFilter = process.argv[++i]; break;
     default: console.log("Unknown argument : ", arg);
              options.showHelp = true;
-	     break;
+             break;
   }
 }
 if (options.showHelp) {
-  console.log(`
-USAGE:
-          --help       show this message
-          --no-flash   do not reflash devices
+  console.log(`Espruino Tester
+
+USAGE: ./index.js [options]
+          --help          show this message
+          --board NAME    test the board in boards/NAME.json (can be repeated, default ${DEFAULT_BOARDS.join(",")})
+          --all           test all boards in boards/
+          --no-flash      do not reflash devices, just reset them
+          --force-flash   always reflash, even if the device already has the right firmware
+          --git HASH      use firmware built from this commit (default: master = latest)
+          --test TEXT     only run tests whose path contains TEXT
+          --verbose, -v   show all debug output (it's always written to logs/)
+
+Boards: ${getBoardList().join(", ")}
 `);
   process.exit(1);
 }
+if (!options.boards.length) options.boards = DEFAULT_BOARDS;
 
+fs.mkdirSync(LOG_DIR, {recursive:true});
+const logFile = LOG_DIR + new Date().toISOString().replace(/[:.]/g,"-").slice(0,19) + ".log";
+utils.setupLogging(logFile, options.verbose);
+utils.log("Espruino Tester\n---------------");
+utils.log("Full log: "+logFile);
 
 var binaries = [];
 
+// Returns a promise, fills in `binaries` with all binaries listed
 function getBinaryList() {
-  const url = BINARY_URL+GIT_HASH+"/";
-  return fetch(url).then(response => response.text()).then(res => {
-    binaries = res.match(/href="espruino[^"]*"/g).map(s=>{
-      var name = s.slice(6,-1);
-      return { name : name, url : url+name };
-    });
-    console.log("Found Binaries:", binaries.map(b => b.name));
-  });
-}
-
-function extractNordicDFU(binary) {
-  var zip;
-  return require("jszip").loadAsync(binary.contents)
-  .then(_zip => {
-    zip = _zip;
-    var files = Object.values(zip.files);
-    console.log("ZIP contains files:", files.map(f=>f.name));
-    var binFile = files.find(f => f.name.endsWith(".bin"));
-    if (!binFile) throw new Exception("No binary file found");
-    return binFile.async("nodebuffer");
-  }).then(binContents => {
-    console.log("Extracted... ");
-    binary.contents = binContents;
-    binary.name = binary.name.slice(0,-4)+".bin";
-  });
-}
-
-function testBoard(boardJSONfile, options) {
-  options = options||{};
-  console.log("=====================================================");
-  console.log(" Testing "+boardJSONfile);
-  console.log("=====================================================")
-  boardJSONfile = BOARD_DIR+boardJSONfile;
-  var boardJSON = RJSON.parse(require("fs").readFileSync(boardJSONfile).toString());
-  var commsDevice;
-  console.log(boardJSON);
-  
-  // load tests
-  var tests = [];
-  boardJSON.tests.forEach(testDir => {
-    testDir = TEST_DIR+testDir;
-    require("fs").readdirSync(testDir).filter(f=>f.endsWith(".js")).forEach(testFile => {
-      var path = testDir + "/" + testFile;
-      tests.push({ name : testFile, path : path,
-                   content : require("fs").readFileSync(path).toString() });
-    });
-  });
-  
-  var promise;
-  if (options.noFlash) {
-    promise = flashBoard(boardJSON, {noFlash:true});
-  } else {
-    // find firmware
-    var binaryRegex = new RegExp(boardJSON.firmware.replace("%v",".*"));
-    boardJSON.binary = binaries.find(bin => bin.name.match(binaryRegex));
-    if (!boardJSON.binary) throw new Error("Binary not found!");
-    // Download
-    promise =  fetch(boardJSON.binary.url)
-    .then(response => response.arrayBuffer())
-    .then(binaryContents => {
-      boardJSON.binary.contents = Buffer.from(binaryContents);
-      if (boardJSON.binary.name.endsWith(".zip")) {
-        return extractNordicDFU(boardJSON.binary);
-      }
-    })
-  .then(() => {
-    // reformat binary
-    var binaryFileName = BINARY_DIR + boardJSON.binary.name;
-    if (boardJSON.softdevice) {
-      console.log("Prepending "+boardJSON.softdevice);
-      // if softdevice, create a full binary including the SD and app
-      var sd = require("fs").readFileSync(BINARY_DIR+boardJSON.softdevice);
-      var full = Buffer.alloc((0|boardJSON.firmware_offset) + boardJSON.binary.contents.length);
-      full.fill(0xFF);
-      full.set(sd, 0);
-      full.set(boardJSON.binary.contents, 0|boardJSON.firmware_offset);      
-      boardJSON.binary.contents = full;
-      boardJSON.firmware_offset = 0;
-    }
-    if (boardJSON.patch_bootloader) {
-      console.log("Patching in bootloader "+boardJSON.patch_bootloader);
-      var boot = require("fs").readFileSync(BINARY_DIR+boardJSON.patch_bootloader);
-      boardJSON.binary.contents.set(boot, 0);
-      boardJSON.firmware_offset = 0;
-    }
-    // programming
-    console.log("Written to "+binaryFileName);
-    require("fs").writeFileSync(binaryFileName, Buffer.from(boardJSON.binary.contents));
-    //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_wifi.bin";
-    //binaryFileName = "/home/gw/EspruinoTester/bin/espruino_2v08_pixljs.hex";
-    return flashBoard(boardJSON, {filename:binaryFileName, offset:0|boardJSON.firmware_offset});
-  });
-  }
-  // Finally run tests!
-  return promise.then(() => new Promise(resolve => {
-    var testList = tests.slice(0);
-    runTest();
-    function runTest() {
-      var test = testList.shift();
-      if (test===undefined) return resolve();
-      console.log("TESTING "+test.path);
-      var l = console.log;
-    //  console.log = function() {}
-      console.log(require("espruino"));
-      require("espruino").sendCode(boardJSON.port, test.content, function(data) {
-        console.log = l;
-        console.log("Got: " + data);
-        if (data && data.includes("PASS")) {
-          test.pass = true;
-          console.log("Passed!");
-        } else {
-          test.pass = false;
-        }
-        runTest();
-      });
-    }
-  })).finally(() => {
-    console.log(`RESULTS (${boardJSON.board}):`);
-    var testsPass = 0;
-    tests.forEach(test => {
-      console.log("  "+test.name + "\t" + (test.pass?"PASS":"FAIL"));
-      if (test.pass) testsPass++;
-    });
-    console.log(`PASSED ${testsPass}/${tests.length}`);
-    console.log("Finished board test.");
-  });
-}
-
-// options = {filename, offset}
-function flashBoard(boardJSON, options) {
- if (boardJSON.pins.pi_swdio)
-   return flash.NRF52(boardJSON, options);
- if (boardJSON.pins.pi_boot0)
-   return flash.STM32_DFU(boardJSON, options);
- throw new Error("Unknown board flashing style");
-}
-
-// ==============================================================
-
-getBinaryList().then(() => {
-  return getBoardList();
-}).then(boards => {
-  //return testBoard("BANGLEJS2.json", options)
-  //return testBoard("ESPRUINOWIFI.json", options)
-  //return testBoard("PIXLJS.json", options)
-}).then(() => {
-  console.log("Done!");
-  process.exit(0);
-});
-
-/*var promise = Promise.resolve();
-//require("fs").readdirSync(BOARD_DIR).
-//["PIXLJS.json"].
-["ESPRUINOWIFI.json"].
-  filter(f=>f.endsWith(".json")).
-  forEach(fn=>{
-    promise = promise.then(() => testBoard(fn));
-  });
-promise.then(_=>{
-  console.log("Finished!");
-  process.exit(0);
-});*/
-
-// Returns a promise with all binaries listed
-function getBinaryList() {
-  const url = BINARY_URL+GIT_HASH+"/";
-  return fetch(url).then(response => response.text()).then(res => {
-    binaries = res.match(/href="espruino[^"]*"/g).map(s=>{
+  const url = BINARY_URL+options.git+"/";
+  return fetch(url).then(response => {
+    if (!response.ok) throw new Error(`Can't get binary list from ${url} (HTTP ${response.status})`);
+    return response.text();
+  }).then(res => {
+    binaries = (res.match(/href="espruino[^"]*"/g)||[]).map(s=>{
       var name = s.slice(6,-1);
       return { name : name, url : url+name };
     });
     console.log("Found Binaries:\n  " + binaries.map(b=>b.name).join("\n  "));
+    if (!binaries.length) throw new Error("No binaries found at "+url);
   });
 }
 
 function getBoardList() {
-  let boards = require("fs").readdirSync(BOARD_DIR)
-   .filter(f => f.endsWith(".json"));
-  console.log("Found Boards:\n  " + boards.join("\n  "));
-  return Promise.resolve(boards);
-}
-
-function exec(cmd, workingDir) {
-  console.log("Launching:\n    "+cmd);
-  var args = cmd.split(" ");
-  cmd = args.shift();
-  return new Promise((resolve,reject) => {
-    var ps = require("child_process").spawn(cmd,args, {
-      cwd : workingDir,
-    });
-    ps.stdout.on('data', data => {
-      console.log(`: ${data.toString().trim().split("\n").join("\n: ")}`)
-    });
-    ps.stderr.on('data', data => {
-      console.error(`! ${data.toString().trim().split("\n").join("\n! ")}`)
-    });
-    ps.on('exit', function (code, signal) {
-      console.log('child process exited with ' +
-              `code ${code} and signal ${signal}`);
-      if (code) return reject(code);
-      resolve();
-    });
-  });
+  return fs.readdirSync(BOARD_DIR)
+   .filter(f => f.endsWith(".json"))
+   .map(f => f.slice(0,-5));
 }
 
 function extractNordicDFU(binary) {
-  var zip;
   return require("jszip").loadAsync(binary.contents)
-  .then(_zip => {
-    zip = _zip;
+  .then(zip => {
     var files = Object.values(zip.files);
     console.log("ZIP contains files:", files.map(f=>f.name));
     var binFile = files.find(f => f.name.endsWith(".bin"));
-    if (!binFile) throw new Exception("No binary file found");
+    if (!binFile) throw new Error("No binary file found in "+binary.name);
     return binFile.async("nodebuffer");
   }).then(binContents => {
-    console.log("Extracted... ");
     binary.contents = binContents;
     binary.name = binary.name.slice(0,-4)+".bin";
   });
 }
 
+// Download the firmware for the board and create a binary to flash. Returns {filename, offset}
+function prepareFirmware(boardJSON) {
+  // firmware is eg "espruino_%v_pixljs.zip"
+  var binaryRegex = new RegExp("^"+boardJSON.firmware.replace(/\./g,"\\.").replace("%v","[^_]+")+"$");
+  var binary = binaries.find(bin => binaryRegex.test(bin.name));
+  if (!binary) throw new Error(`Binary matching ${boardJSON.firmware} not found!`);
+  utils.log("Firmware: "+binary.url);
+  var offset = 0|boardJSON.firmware_offset;
+  return fetch(binary.url).then(response => {
+    if (!response.ok) throw new Error(`Can't download ${binary.url} (HTTP ${response.status})`);
+    return response.arrayBuffer();
+  }).then(binaryContents => {
+    binary.contents = Buffer.from(binaryContents);
+    if (binary.name.endsWith(".zip"))
+      return extractNordicDFU(binary);
+  }).then(() => {
+    var binaryFileName = BINARY_DIR + binary.name;
+    if (boardJSON.softdevice) {
+      // if softdevice, create a full binary including the SD and app
+      console.log("Prepending "+boardJSON.softdevice);
+      var sd = fs.readFileSync(BINARY_DIR+boardJSON.softdevice);
+      var full = Buffer.alloc(offset + binary.contents.length);
+      full.fill(0xFF);
+      full.set(sd, 0);
+      full.set(binary.contents, offset);
+      binary.contents = full;
+      offset = 0;
+    }
+    if (boardJSON.patch_bootloader) {
+      console.log("Patching in bootloader "+boardJSON.patch_bootloader);
+      var boot = fs.readFileSync(BINARY_DIR+boardJSON.patch_bootloader);
+      binary.contents.set(boot, 0);
+      offset = 0;
+    }
+    fs.writeFileSync(binaryFileName, binary.contents);
+    console.log("Written to "+binaryFileName);
+    return { filename : binaryFileName, offset : offset };
+  });
+}
+
+function loadTests(boardJSON) {
+  var tests = [];
+  boardJSON.tests.forEach(testDir => {
+    fs.readdirSync(TEST_DIR+testDir).filter(f=>f.endsWith(".js")).sort().forEach(testFile => {
+      var path = TEST_DIR + testDir + "/" + testFile;
+      if (options.testFilter && !path.includes(options.testFilter)) return;
+      tests.push({ name : testDir+"/"+testFile, path : path,
+                   content : fs.readFileSync(path).toString() });
+    });
+  });
+  return tests;
+}
+
+// options = {filename, offset, noFlash, forceFlash}
+function flashBoard(boardJSON, flashOptions) {
+  if (boardJSON.pins.pi_swdio)
+    return flash.NRF52(boardJSON, flashOptions);
+  if (boardJSON.pins.pi_boot0) {
+    if (flashOptions.noFlash) {
+      utils.log("No reset method for STM32 boards - skipping");
+      return Promise.resolve();
+    }
+    return flash.STM32_DFU(boardJSON, flashOptions);
+  }
+  throw new Error("Unknown board flashing style");
+}
+
+// Returns a promise resolving to a results object
+function testBoard(boardName) {
+  utils.log("=====================================================");
+  utils.log(" Testing "+boardName);
+  utils.log("=====================================================");
+  var boardJSON = RJSON.parse(fs.readFileSync(BOARD_DIR+boardName+".json").toString());
+  console.log(boardJSON);
+  var tests = loadTests(boardJSON);
+  var result = { board : boardJSON.board, tests : tests };
+  var start = Date.now();
+
+  return Promise.resolve().then(() => {
+    if (options.noFlash) return flashBoard(boardJSON, {noFlash:true});
+    return prepareFirmware(boardJSON).then(fw => flashBoard(boardJSON, {
+      filename : fw.filename, offset : fw.offset, forceFlash : options.forceFlash }));
+  }).then(() => {
+    return runner.runTests(boardJSON.port, tests);
+  }).catch(err => {
+    utils.error("ERROR: "+(err.message||err));
+    result.error = err.message||String(err);
+  }).then(() => {
+    result.time = Date.now()-start;
+    return result;
+  });
+}
+
+function printSummary(results) {
+  utils.log("\n=====================================================");
+  utils.log(" RESULTS");
+  utils.log("=====================================================");
+  var allPass = true;
+  results.forEach(r => {
+    var passed = r.tests.filter(t => t.pass).length;
+    if (r.error || passed != r.tests.length) allPass = false;
+    utils.log(`${r.board}: PASSED ${passed}/${r.tests.length} in ${(r.time/1000).toFixed(0)}s${r.error?"  ERROR: "+r.error:""}`);
+    r.tests.forEach(t => utils.log(`  ${t.pass?"PASS":"FAIL"}  ${t.name}${t.reason?"  ("+t.reason+")":""}`));
+  });
+  return allPass;
+}
+
+// ==============================================================
+
+var results = [];
+var needBinaries = !options.noFlash;
+(needBinaries ? getBinaryList() : Promise.resolve()).then(() => {
+  var promise = Promise.resolve();
+  options.boards.forEach(board => {
+    promise = promise.then(() => testBoard(board)).then(r => results.push(r));
+  });
+  return promise;
+}).then(() => {
+  return printSummary(results);
+}, err => {
+  utils.error("ERROR: "+(err.message||err));
+  return false;
+}).then(allPass => {
+  return utils.closeLog().then(() => process.exit(allPass ? 0 : 1));
+});

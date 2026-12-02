@@ -38,6 +38,36 @@ s132_nrf52_3.1.0_softdevice.hex s132_nrf52_3.1.0_softdevice.bin
 
 
 
+Usage
+-----
+
+```
+./index.js                  # download latest firmware, flash PIXLJS and run its tests
+./index.js --board BANGLEJS2 --board PIXLJS
+./index.js --no-flash       # just reset the board and run the tests
+./index.js --test NFC       # only run tests whose path contains 'NFC'
+./index.js --help           # all options
+```
+
+Output is kept short - the full debug log of each run is written to `logs/`.
+The exit code is 0 only if every test passed.
+
+A test passes if it prints a line containing just `PASS`, and fails if it prints `FAIL`,
+throws an uncaught exception, or doesn't finish within 20s. All tests for a board are run
+over one connection.
+
+### Flashing (nRF52)
+
+nRF52 boards are flashed over SWD bit-banged from the Pi's GPIO using the system
+OpenOCD (`lib/flash.js` writes `openocd/tester.cfg`):
+
+* `interface/raspberrypi-native.cfg` calibrates GPIO timing for whichever Pi we're on
+* A working area is set so OpenOCD's on-chip flash loader is used (~9s rather than ~48s for Pixl.js)
+* If the image on the chip already matches (CRC checked on-chip in ~1s) it isn't rewritten - the
+  area after it (Storage) is just erased. Use `--force-flash` to always write.
+* Full images (starting at 0, with softdevice) are mass-erased first. Images at an offset (eg Bangle.js 2)
+  only have the pages being written erased, so the softdevice/bootloader on the chip are kept.
+
 TEST HARDWARE
 --------------
 
