@@ -14,6 +14,7 @@ const TEST_DIR = __dirname+"/tests/";
 const BENCHMARK_DIR = __dirname+"/benchmarks/";
 const BINARY_DIR = __dirname+"/bin/";
 const LOG_DIR = __dirname+"/logs/";
+const RESULTS_DIR = __dirname+"/results/";
 const BINARY_URL = "https://www.espruino.com/binaries/travis/";
 
 var options = {
@@ -111,7 +112,9 @@ function extractNordicDFU(binary) {
   });
 }
 
-// Download the firmware for the board and create a binary to flash. Returns {filename, offset}
+// Download the firmware for the board and create a binary to flash.
+// Returns {filename, offset} (or {files, storage} for ESP32), plus
+// firmware:{file, size} - size is of the Espruino image alone (not softdevice/bootloader)
 function prepareFirmware(boardJSON) {
   // firmware is eg "espruino_%v_pixljs.zip"
   var binaryRegex = new RegExp("^"+boardJSON.firmware.replace(/\./g,"\\.").replace("%v","[^_]+")+"$");
@@ -119,6 +122,7 @@ function prepareFirmware(boardJSON) {
   if (!binary) throw new Error(`Binary matching ${boardJSON.firmware} not found!`);
   utils.log("Firmware: "+binary.url);
   var offset = 0|boardJSON.firmware_offset;
+  var firmware = { file : binary.name };
   return fetch(binary.url).then(response => {
     if (!response.ok) throw new Error(`Can't download ${binary.url} (HTTP ${response.status})`);
     return response.arrayBuffer();
@@ -129,7 +133,11 @@ function prepareFirmware(boardJSON) {
     if (binary.name.endsWith(".zip"))
       return extractNordicDFU(binary);
   }).then(esp32 => {
-    if (esp32) return esp32;
+    if (esp32) {
+      firmware.size = fs.statSync(esp32.files[esp32.files.length-1].filename).size; // the app
+      return Object.assign(esp32, { firmware : firmware });
+    }
+    firmware.size = binary.contents.length;
     var binaryFileName = BINARY_DIR + binary.name;
     if (boardJSON.softdevice) {
       // if softdevice, create a full binary including the SD and app
@@ -150,7 +158,7 @@ function prepareFirmware(boardJSON) {
     }
     fs.writeFileSync(binaryFileName, binary.contents);
     console.log("Written to "+binaryFileName);
-    return { filename : binaryFileName, offset : offset };
+    return { filename : binaryFileName, offset : offset, firmware : firmware };
   });
 }
 
@@ -213,6 +221,14 @@ function loadTests(baseDir, dirs) {
   return tests;
 }
 
+/* Run first on every board: prints the firmware's process.env (VERSION,
+GIT_COMMIT, BOARD...) and process.memory() so we know what was tested */
+const INFO_PROBE = `print("INFO "+JSON.stringify({env:process.env,memory:process.memory()}));print("PASS");`;
+function parseInfo(test) {
+  var m = (test.output||"").match(/^[>\s]*INFO (\{.*\})\s*$/m);
+  try { return m ? JSON.parse(m[1]) : undefined; } catch (e) { return undefined; }
+}
+
 /* A benchmark is run like a test (it must print PASS), and prints a line
 "BENCH <name> <ms>" for each thing it times, using Date.now() on the device.
 Returns [{name, ms}] */
@@ -251,25 +267,82 @@ function testBoard(boardName) {
   console.log(boardJSON);
   var tests = options.tests ? loadTests(TEST_DIR, boardJSON.tests) : [];
   var benchmarks = options.benchmarks ? loadTests(BENCHMARK_DIR, boardJSON.benchmarks || ["generic"]) : [];
-  var result = { board : boardJSON.board, tests : tests, benchmarks : benchmarks };
+  var info = { name : "info", path : "(board info)", content : INFO_PROBE };
+  var result = { board : boardJSON.board, tests : tests, benchmarks : benchmarks,
+                 date : new Date(), flashed : false };
   var start = Date.now();
 
   return Promise.resolve().then(() => {
     if (options.noFlash) return flashBoard(boardJSON, {noFlash:true});
-    return prepareFirmware(boardJSON).then(fw => flashBoard(boardJSON,
-      Object.assign(fw, { forceFlash : options.forceFlash })));
+    return prepareFirmware(boardJSON).then(fw => {
+      result.firmware = fw.firmware;
+      return flashBoard(boardJSON, Object.assign(fw, { forceFlash : options.forceFlash }));
+    }).then(() => result.flashed = true);
   }).then(() => {
-    // benchmarks go on the same connection, after the tests
-    return runner.runTests(boardJSON.port, tests.concat(benchmarks), { baud : boardJSON.baud });
+    // all on one connection: board info, then tests, then benchmarks
+    return runner.runTests(boardJSON.port, [info].concat(tests, benchmarks), { baud : boardJSON.baud });
   }).then(() => {
+    result.info = parseInfo(info);
+    if (!result.info) utils.error("Couldn't read board info (process.env)");
     benchmarks.forEach(b => b.results = parseBenchmarks(b));
   }).catch(err => {
     utils.error("ERROR: "+(err.message||err));
     result.error = err.message||String(err);
   }).then(() => {
     result.time = Date.now()-start;
+    writeResultsFile(result);
     return result;
   });
+}
+
+/* Write results/<git hash>.<board>.json for later graphing/analysis - see
+README.md for the format. Each run for the same commit and board overwrites
+the file, except that the firmware size is kept from an earlier run if this
+run didn't download the firmware (--no-flash) */
+function writeResultsFile(r) {
+  var env = (r.info && r.info.env) || {};
+  var gitCommit = env.GIT_COMMIT || (options.git!="master" ? options.git : undefined);
+  var file = RESULTS_DIR + (gitCommit||"unknown") + "." + r.board + ".json";
+  var firmware = r.firmware || { file : null, size : null };
+  if (firmware.size==null && gitCommit && fs.existsSync(file)) {
+    try {
+      var old = JSON.parse(fs.readFileSync(file).toString());
+      if (old.firmware && old.firmware.size_bytes!=null)
+        firmware = { file : old.firmware.file, size : old.firmware.size_bytes };
+    } catch (e) {}
+  }
+  var data = {
+    format : 1, // bump if the layout of this file changes
+    board : r.board,
+    git_commit : gitCommit || null,
+    version : env.VERSION || null,
+    date : r.date.toISOString(),
+    duration_ms : r.time,
+    flashed : r.flashed, // false if run with --no-flash (firmware already on the board)
+    filter : options.testFilter || null, // if set, only tests/benchmarks with this in their path were run
+    error : r.error || null, // board-level error (eg. couldn't flash or connect)
+    firmware : { file : firmware.file || null, size_bytes : firmware.size!=null ? firmware.size : null },
+    device : {
+      env : r.info ? r.info.env : null,       // process.env on the board
+      memory : r.info ? r.info.memory : null, // process.memory() after reset, before any test
+    },
+    tests : {
+      total : r.tests.length,
+      passed : r.tests.filter(t => t.pass).length,
+      failed : r.tests.filter(t => !t.pass).length,
+      results : r.tests.map(t => ({ name : t.name, pass : !!t.pass, reason : t.reason || null, duration_ms : t.time || 0 })),
+    },
+    benchmarks : {
+      // name -> ms, measured with Date.now() on the board. Lower is better
+      results : {},
+      // benchmark files that didn't finish properly (their results may be missing)
+      failed : r.benchmarks.filter(b => !b.pass).map(b => ({ name : b.name, reason : b.reason || null })),
+    },
+  };
+  r.benchmarks.forEach(b => (b.results||[]).forEach(res => data.benchmarks.results[res.name] = res.ms));
+  fs.mkdirSync(RESULTS_DIR, {recursive:true});
+  fs.writeFileSync(file, JSON.stringify(data, null, 2)+"\n");
+  utils.log("Results: "+file);
 }
 
 function printSummary(results) {
